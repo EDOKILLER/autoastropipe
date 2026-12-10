@@ -1,4 +1,4 @@
-AUTOTEST AutoAstroPipe (AAP) 2.1 - © 2026 Edoardo Battistel
+AUTOTEST AutoAstroPipe (AAP) 2.2 - © 2026 Edoardo Battistel
 [ok] nomi dai filtri: ['f090.fits', 'f200a.fits', 'f200b.fits']
 [ok] copia verificata, originali e cartelle vuote cancellati
 [ok] filtro F090W, λ 0.9 µm, WCS
@@ -7,7 +7,7 @@ AUTOTEST AutoAstroPipe (AAP) 2.1 - © 2026 Edoardo Battistel
 [ok] riduzione rumore 'gaussiano' (0.1 s), SNR 47.5 -> 244.4
 [ok] riduzione rumore 'mediano' (0.1 s), SNR 47.5 -> 299.2
 [ok] riduzione rumore 'box' (0.1 s), SNR 47.5 -> 283.8
-[ok] riduzione rumore 'wavelet' (0.7 s), SNR 47.5 -> 127.4
+[ok] riduzione rumore 'wavelet' (0.6 s), SNR 47.5 -> 127.4
 [ok] riduzione rumore 'tv' (0.1 s), SNR 47.5 -> 259.4
 [ok] riduzione rumore 'nlmeans' (0.3 s), SNR 47.5 -> 314.0
 [ok] fondo 'mediana' mediana 12.42
@@ -73,5 +73,17 @@ AUTOTEST AutoAstroPipe (AAP) 2.1 - © 2026 Edoardo Battistel
 [ok] finestra di messaggio: OK sempre visibile anche se la finestra è piccola
 [ok] finestra di messaggio: il testo si allarga con la finestra
 [ok] File → Salva i progressi (con la tabella CSV delle scelte)
+[ok] scelta della cartella: librerie di sistema ripristinate per la finestra di GNOME
+[info] finestra di scelta della cartella: zenity (GNOME, ingrandibile)
+[ok] Roman: trovati ['f158_wfi07.fits', 'f158_wfi08.fits'], saltati 2 (rampe _uncal e grism)
+[ok] Roman: .asdf (lz4 e zlib) convertiti in FITS, pixel verificati identici
+[ok] Roman: ROMAN WFI, filtro F158, λ 1.58 µm
+[ok] Roman: lunghezze d'onda di tutti i filtri WFI
+[ok] Roman: coordinate dal contorno del campo (s_region), errore 0.000 pixel
+[ok] Roman: pixel DO_NOT_USE della maschera dq senza dati, gli altri bit no
+[ok] Roman: elaborazione completa del FITS convertito
+[ok] gwcs: ordine dei vertici del contorno come previsto (scarto 0.0000 px)
+[ok] file scritto dalla libreria asdf 6.0.0 (lz4): letto uguale dalla libreria e dal lettore interno
+[ok] conversione con la libreria: coordinate «GWCS convertito in FITS SIP (errore < 0.», errore 0.000 pixel
 [ok] finestra Tk
 AUTOTEST SUPERATO

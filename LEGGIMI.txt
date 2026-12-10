@@ -1,4 +1,4 @@
-AUTOASTROPIPE (AAP) 2.1 - dall'immagine FITS grezza all'analisi scientifica
+AUTOASTROPIPE (AAP) 2.2 - dall'immagine FITS grezza all'analisi scientifica
 ==========================================================================
 © 2026 Edoardo Battistel          (fino alla versione 1.4 si chiamava "Pipeline FITS")
 
@@ -9,6 +9,7 @@ File di questa cartella
 -----------------------
   autoastropipe.py             il programma (finestra)
   motore_aap.py                i calcoli (deve stare accanto ad autoastropipe.py)
+  roman_asdf.py                lettura dei file .asdf del telescopio Roman (accanto agli altri due)
   openngc_compatto.csv         catalogo NGC/IC/Messier per gli oggetti con nome senza Internet
   OpenNGC_licenza_CC-BY-SA-4.0.txt  licenza del catalogo (OpenNGC di Mattia Verga,
                                https://github.com/mattiaverga/OpenNGC)
@@ -18,7 +19,7 @@ File di questa cartella
 
 Creare l'eseguibile (una volta per sistema)
 -------------------------------------------
-UBUNTU:   cd ~/Claude/Astropy/programma_autoastropipe/versione_2.1
+UBUNTU:   cd ~/Claude/Astropy/programma_autoastropipe/versione_2.2
           bash crea_eseguibile_ubuntu.sh
 WINDOWS:  installa Python da python.org ("Add python.exe to PATH"),
           poi doppio clic su crea_eseguibile_windows.bat
@@ -89,6 +90,33 @@ Immagini a raggi X (Chandra, XMM-Newton...)  — novità della 2.1
   flusso e profilo" lavora sui fotoni originali (fotoni al secondo, mappa del
   flusso, profilo di brillanza con errori di Poisson) e scrive analisi_raggi_x.csv.
 
+Telescopio spaziale Roman (file .asdf)  — novità della 2.2
+---------------------------------------
+  Il Nancy Grace Roman Space Telescope non usa i FITS ma il formato ASDF.
+  Su MAST (archive.stsci.edu, collezione ROMAN) ci sono tre tipi di file:
+    ..._wfi10_f158_cal.asdf     livello 2: UN rivelatore calibrato (4088x4088)
+                                -> usato. Ogni esposizione ha 18 rivelatori
+                                   (wfi01 ... wfi18)
+    ..._f062_coadd.asdf         livello 3: mosaico già combinato -> usato
+    ..._uncal.asdf              livello 1: rampe grezze -> saltato
+    DARK, GRISM, PRISM          calibrazioni e spettri -> saltati
+  Metti i file .asdf nella cartella madre o in una sua sottocartella: all'apertura
+  il programma propone di convertirli. Con "Rinomina e copia" ogni file diventa
+  un FITS nella cartella madre, con il nome di filtro e rivelatore:
+  f158_wfi07.fits (mosaici: f062.fits). Si verifica che i pixel del FITS siano
+  identici a quelli dell'ASDF. I pixel segnati "da non usare" (DO_NOT_USE)
+  nella maschera di qualità diventano "senza dati".
+  Filtri: F062 0,62 µm  F087 0,87  F106 1,06  F129 1,29  F146 1,46
+          F158 1,58  F184 1,84  F213 2,13 µm
+  Coordinate: con le librerie asdf e gwcs (incluse nell'eseguibile) si usa il
+  modello completo dell'ottica, convertito in WCS FITS con correzione SIP.
+  Senza quelle librerie i dati si leggono lo stesso, ma le coordinate sono
+  APPROSSIMATE (dal contorno del campo, senza correzione della distorsione):
+  il programma lo segnala. Nell'intestazione del FITS: ROMANWCS = origine
+  delle coordinate, ORIGFILE = file .asdf originale, ROMANLIV = livello.
+  Dopo la conversione puoi cancellare gli .asdf, ma conviene tenerli: hanno
+  in più gli errori per pixel e tutti i metadati.
+
 File salvati nella cartella madre
 ---------------------------------
   aap_stato.json          tutte le scelte (si riprende da dove si era rimasti)
@@ -102,9 +130,9 @@ semplicemente aprendo la loro cartella.
 
 Autore e firma
 --------------
-  Il titolo della finestra riporta «AutoAstroPipe (AAP) 2.1 — © 2026 Edoardo Battistel».
+  Il titolo della finestra riporta «AutoAstroPipe (AAP) 2.2 — © 2026 Edoardo Battistel».
   I FITS salvati hanno nell'intestazione AUTHOR = Edoardo Battistel e
-  CREATOR = AutoAstroPipe 2.1. Con "Firma © sulle immagini salvate" (menu
+  CREATOR = AutoAstroPipe 2.2. Con "Firma © sulle immagini salvate" (menu
   Opzioni, attiva di base) le immagini hanno la scritta «© Edoardo Battistel».
 
 Preferenze: ~/.autoastropipe.json      Errori dell'eseguibile: ~/.autoastropipe.log

@@ -5,10 +5,12 @@ AUTOASTROPIPE (AAP) - dall'immagine FITS grezza all'analisi scientifica
 =======================================================================
 © 2026 Edoardo Battistel
 Programma con finestra per Ubuntu/Linux e Windows 11, per i FITS di
-telescopi spaziali e a terra (UV, visibile, infrarosso, raggi X, ...).
+telescopi spaziali e a terra (UV, visibile, infrarosso, raggi X, ...) e per
+i file .asdf del Nancy Grace Roman Space Telescope (convertiti in FITS).
 
 Sezioni (collassabili), una per ogni passo:
-  1. Cartella e file      cartella madre, rinomina dei FITS (f090.fits ...), memoria
+  1. Cartella e file      cartella madre, rinomina dei FITS (f090.fits ...),
+                          conversione dei file Roman .asdf, memoria
   2. Riduzione rumore     anteprime affiancate, scelta con un clic, per ogni file
   3. Sottrazione fondo    idem, con la riduzione del rumore scelta
   4. Stretching           idem; ricostruzione zone rovinate o scarto del file
@@ -155,6 +157,86 @@ def finestra_messaggio(widget, titolo, testo, pulsanti, tipo="info", attendi=Tru
         pass
     padre.wait_window(d)
     return esito["v"]
+
+
+# =============================================================================
+# SCELTA DELLA CARTELLA (finestra di sistema, ingrandibile)
+# =============================================================================
+def _ambiente_di_sistema():
+    """Variabili d'ambiente per lanciare un programma di sistema dall'eseguibile
+    PyInstaller: si ripristina LD_LIBRARY_PATH originale, altrimenti il programma
+    esterno caricherebbe le librerie incluse nell'eseguibile e potrebbe bloccarsi."""
+    env = dict(os.environ)
+    for var in ("LD_LIBRARY_PATH", "GDK_PIXBUF_MODULE_FILE", "GTK_PATH", "GIO_MODULE_DIR"):
+        orig = env.pop(var + "_ORIG", None)
+        if orig is not None:
+            env[var] = orig
+        elif getattr(sys, "frozen", False):
+            env.pop(var, None)
+    return env
+
+
+def _cartella_con_zenity(padre, titolo, iniziale):
+    """Finestra di scelta della cartella di GNOME (zenity): si ridimensiona e si
+    ingrandisce a schermo intero. Restituisce il percorso, "" se annullata,
+    None se zenity non c'è o non funziona."""
+    import shutil
+    import subprocess
+    if not sys.platform.startswith("linux") or not shutil.which("zenity"):
+        return None
+    iniziale = str(iniziale or Path.home()).rstrip("/") + "/"
+    try:
+        proc = subprocess.Popen(["zenity", "--file-selection", "--directory", f"--title={titolo}",
+                                 f"--filename={iniziale}", "--width=1100", "--height=750"],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_ambiente_di_sistema(),
+                                text=True)
+    except OSError:
+        return None
+    try:
+        padre.configure(cursor="watch")
+    except tk.TclError:
+        pass
+    try:
+        while proc.poll() is None:              # la finestra del programma resta disegnata
+            try:
+                padre.update()
+            except tk.TclError:
+                break
+            time.sleep(0.05)
+        out, err = proc.communicate()
+    finally:
+        try:
+            padre.configure(cursor="")
+        except tk.TclError:
+            pass
+    if proc.returncode == 0:
+        return out.strip().splitlines()[-1] if out.strip() else ""
+    if proc.returncode == 1 and not err.strip():
+        return ""                               # annullata dall'utente
+    return None                                 # errore di zenity: si usa la finestra di Tk
+
+
+def chiedi_cartella(padre, titolo, iniziale=None):
+    """Scelta di una cartella: su Linux la finestra di sistema (zenity), che si
+    può ingrandire; altrimenti (Windows, o zenity assente) la finestra di Tk,
+    aperta già grande e ridimensionabile."""
+    scelta = _cartella_con_zenity(padre, titolo, iniziale)
+    if scelta is not None:
+        return scelta
+
+    def ingrandisci():
+        try:
+            if padre.tk.call("winfo", "exists", ".__tk_filedialog"):
+                d = padre.nametowidget(".__tk_filedialog")
+                d.resizable(True, True)
+                w = int(d.winfo_screenwidth() * 0.7)
+                h = int(d.winfo_screenheight() * 0.75)
+                d.geometry(f"{w}x{h}+{(d.winfo_screenwidth() - w) // 2}+{(d.winfo_screenheight() - h) // 3}")
+        except Exception:
+            pass
+
+    padre.after(150, ingrandisci)
+    return filedialog.askdirectory(parent=padre, title=titolo, initialdir=str(iniziale or Path.home()))
 
 
 def avviso(widget, titolo, testo, tipo="info"):
@@ -956,8 +1038,8 @@ class App(tk.Tk):
                            f"Ora scegli la cartella madre con i FITS della nuova analisi.",
                            si="Scegli la nuova cartella", no="Annulla"):
                 return
-        d = filedialog.askdirectory(title="Cartella madre della NUOVA analisi",
-                                    initialdir=str(self.madre.parent) if self.madre else str(Path.home()))
+        d = chiedi_cartella(self, "Cartella madre della NUOVA analisi",
+                            str(self.madre.parent) if self.madre else str(Path.home()))
         if not d:
             return
         p = Path(d)
@@ -1045,10 +1127,12 @@ class App(tk.Tk):
                    command=self._scegli_madre).pack(fill=tk.X)
         self._nota(b, "La cartella che contiene i FITS (anche dentro sottocartelle). "
                       "Tutti i risultati vengono salvati qui.").pack(fill=tk.X, pady=(2, 8))
-        ttk.Button(b, text="🔤  Rinomina e copia i FITS delle sottocartelle",
+        ttk.Button(b, text="🔤  Rinomina e copia i FITS (e converti i file Roman .asdf)",
                    command=self._rinomina).pack(fill=tk.X)
         self._nota(b, "Ogni file prende il nome del suo filtro (f090.fits, f1130.fits; doppioni: f090a, f090b) "
-                      "e viene copiato nella cartella madre. Gli originali si cancellano solo dopo conferma."
+                      "e viene copiato nella cartella madre. I file .asdf del telescopio Roman vengono "
+                      "convertiti in FITS (f158_wfi07.fits = filtro F158, rivelatore WFI07). "
+                      "Gli originali si cancellano solo dopo conferma."
                    ).pack(fill=tk.X, pady=(2, 8))
         ttk.Label(b, text="File della pipeline (clic = includi / escludi):", style="Campo.TLabel").pack(anchor="w")
         ft = ttk.Frame(b)
@@ -1303,10 +1387,11 @@ class App(tk.Tk):
         ttk.Label(f, text=f"Versione {M.VERSIONE}  (fino alla 1.4 si chiamava «Pipeline FITS»)").pack(anchor="w", pady=(4, 0))
         ttk.Label(f, text=M.COPYRIGHT, style="Campo.TLabel").pack(anchor="w", pady=(12, 0))
         ttk.Label(f, text="Dall'immagine FITS grezza all'analisi scientifica: rumore, fondo, stretching,\n"
-                          "stack in bianco e nero e RGB, analisi e oggetti con nome.", justify="left"
+                          "stack in bianco e nero e RGB, analisi e oggetti con nome.\n"
+                          "Legge anche i file .asdf del Nancy Grace Roman Space Telescope.", justify="left"
                   ).pack(anchor="w", pady=(12, 0))
         ttk.Label(f, text="Catalogo OpenNGC di Mattia Verga (licenza CC BY-SA 4.0).\n"
-                          "Usa astropy, photutils, reproject, scikit-image, matplotlib.",
+                          "Usa astropy, photutils, reproject, scikit-image, matplotlib, asdf, gwcs.",
                   style="Nota.TLabel", justify="left").pack(anchor="w", pady=(12, 0))
         ttk.Button(f, text="Chiudi", command=d.destroy).pack(anchor="e", pady=(16, 0))
         d.grab_set()
@@ -1430,8 +1515,7 @@ class App(tk.Tk):
     def _scegli_madre(self):
         if self.occupato:
             return
-        d = filedialog.askdirectory(title="Cartella madre con i FITS",
-                                    initialdir=self.cfg.get("madre") or str(Path.home()))
+        d = chiedi_cartella(self, "Cartella madre con i FITS", self.cfg.get("madre") or str(Path.home()))
         if d:
             self._apri_madre(Path(d))
 
@@ -1463,8 +1547,21 @@ class App(tk.Tk):
         self._salva_cfg("madre", str(p))
         self.lbl_madre.configure(text=f"Cartella madre: {p}")
         self.scrivi(f"Cartella madre: {p}")
+        self._illeggibili = {}
         self._aggiorna_file()
-        if not self.nomi:
+        if self._illeggibili:
+            avviso(self, "File non leggibili",
+                   "Questi file della cartella madre non si possono aprire e sono stati esclusi:\n\n"
+                   + "\n\n".join(f"{n}: {m}" for n, m in self._illeggibili.items()), tipo="avviso")
+        fatti = set(self.stato.globale("asdf_convertiti", []) or [])
+        roman = [x for x in M.asdf_da_convertire(p) if str(x.relative_to(p)) not in fatti]
+        if roman:
+            if domanda(self, "File del telescopio Roman",
+                       f"Ho trovato {len(roman)} file .asdf del Roman Space Telescope non ancora convertiti.\n\n"
+                       f"Il programma lavora sui FITS: vuoi convertirli ora in FITS nella cartella madre "
+                       f"(con le coordinate WCS)?", si="Converti", no="Non ora"):
+                self._rinomina()
+        elif not self.nomi:
             sotto = [x for x in p.rglob("*") if x.is_file() and M.e_fits(x) and x.parent != p]
             if sotto:
                 if domanda(self, "FITS nelle sottocartelle",
@@ -1474,6 +1571,8 @@ class App(tk.Tk):
 
     def _aggiorna_file(self):
         self.nomi = [x.name for x in M.elenca_file_pipeline(self.madre)] if self.madre else []
+        if not hasattr(self, "_illeggibili"):
+            self._illeggibili = {}
         self.tab_file.delete(*self.tab_file.get_children())
         for n in self.nomi:
             nuovo = self.stato is not None and n not in self.stato.dati["file"]
@@ -1492,8 +1591,12 @@ class App(tk.Tk):
                 s.setdefault("filtro", filtro)
                 s.setdefault("lambda_um", img.lambda_um)
             except Exception as e:
-                filtro, lam = f"errore: {e}"[:20], ""
+                filtro, lam = "⚠ non leggibile", ""
                 s["incluso"] = False
+                motivo = M.motivo_file_illeggibile(self.madre / n, e)
+                if motivo != self._illeggibili.get(n):
+                    self.scrivi(f"{n}: {motivo}")
+                self._illeggibili[n] = motivo
             nr, bg, st = s.get("nr"), s.get("bg"), s.get("stretch")
             t_nr = f"{nr['valore']:g}" if nr and nr.get("valore") else ("no" if nr else "")
             t_bg = (f"{bg['box']}" if bg and bg.get("box") else ("no" if bg else ""))
@@ -1544,15 +1647,17 @@ class App(tk.Tk):
         if not self.madre:
             avviso(self, "Rinomina", "Scegli prima la cartella madre.")
             return
-        self.esegui("Ricerca dei FITS nelle sottocartelle",
-                    lambda log, prog: M.trova_fits_da_rinominare(self.madre, log), self._mostra_rinomina)
+        fatti = list(self.stato.globale("asdf_convertiti", []) or []) if self.stato else []
+        self.esegui("Ricerca dei FITS e dei file Roman",
+                    lambda log, prog: M.trova_fits_da_rinominare(self.madre, log, salta=fatti), self._mostra_rinomina)
 
     def _mostra_rinomina(self, trovati):
         if not trovati:
-            avviso(self, "Rinomina", "Nelle sottocartelle non ci sono FITS da rinominare.")
+            avviso(self, "Rinomina", "Nelle sottocartelle non ci sono FITS da rinominare "
+                                     "né file Roman .asdf da convertire (i motivi dei file saltati sono nel registro).")
             return
         d = tk.Toplevel(self)
-        d.title("Rinomina e copia dei FITS")
+        d.title("Rinomina e copia dei FITS, conversione dei file Roman")
         lw = min(1150, d.winfo_screenwidth() - 60)
         lh = min(640, d.winfo_screenheight() - 120)
         d.geometry(f"{lw}x{lh}+{max(0, (d.winfo_screenwidth() - lw) // 2)}+40")
@@ -1562,7 +1667,9 @@ class App(tk.Tk):
         bb = ttk.Frame(d, padding=8)
         bb.pack(side=tk.BOTTOM, fill=tk.X)
         ttk.Separator(d).pack(side=tk.BOTTOM, fill=tk.X)
-        tit = ttk.Label(d, text=f"{len(trovati)} file trovati. Controlla i nuovi nomi e premi 'Copia e rinomina'.",
+        n_roman = sum(1 for t in trovati if t.get("asdf"))
+        extra = f" ({n_roman} file Roman .asdf da convertire in FITS)" if n_roman else ""
+        tit = ttk.Label(d, text=f"{len(trovati)} file trovati{extra}. Controlla i nuovi nomi e premi 'Copia e rinomina'.",
                         style="Titolo.TLabel", padding=8)
         tit.pack(fill=tk.X)
         d.bind("<Configure>", lambda e: tit.configure(wraplength=max(300, d.winfo_width() - 30)), add="+")
@@ -1603,6 +1710,20 @@ class App(tk.Tk):
         ttk.Button(bb, text="✔  Copia e rinomina", style="Grande.TButton", command=vai).pack(side=tk.RIGHT, padx=8)
 
     def _dopo_copia(self, copiati):
+        roman = [t for t in copiati if t.get("asdf")]
+        if roman:
+            fatti = list(self.stato.globale("asdf_convertiti", []) or [])
+            fatti += [t["relativo"] for t in roman if t["relativo"] not in fatti]
+            self.stato.imposta_globale("asdf_convertiti", fatti,
+                                       f"Convertiti in FITS {len(roman)} file Roman .asdf")
+            approssimati = [t for t in roman if "APPROSSIMATO" in str(t.get("wcs", ""))]
+            if approssimati:
+                avviso(self, "Coordinate approssimate",
+                       f"{len(approssimati)} file Roman hanno coordinate APPROSSIMATE: le librerie asdf e gwcs "
+                       f"non sono disponibili, quindi le coordinate vengono dal contorno del campo, senza la "
+                       f"correzione della distorsione dell'ottica (errori di qualche pixel ai bordi).\n\n"
+                       f"Le immagini singole vanno bene; per stack e mosaici precisi ricrea l'eseguibile "
+                       f"(lo script installa asdf e gwcs) e riconverti i file.", tipo="avviso")
         self._aggiorna_file()
         if not copiati:
             return
@@ -1610,10 +1731,19 @@ class App(tk.Tk):
         elenco = "\n".join(f"  {t['relativo']}" for t in copiati[:15])
         if len(copiati) > 15:
             elenco += f"\n  ... e altri {len(copiati) - 15}"
+        n_fits = len(copiati) - len(roman)
+        righe = []
+        if n_fits:
+            righe.append(f"{n_fits} FITS copiati e verificati (copie identiche).")
+        if roman:
+            righe.append(f"{len(roman)} file Roman .asdf convertiti in FITS e verificati (pixel identici). "
+                         f"Il FITS contiene immagine e coordinate; l'originale .asdf ha in più errori e "
+                         f"metadati completi: conservalo se lo spazio basta.")
         if domanda(self, "Cancellare gli originali?",
-                               f"{len(copiati)} file copiati e verificati (copie identiche).\n\n"
-                               f"Cancello gli originali nelle sottocartelle?\n\n{elenco}\n\n"
-                               f"Le sottocartelle rimaste vuote verranno eliminate.", tipo="avviso"):
+                               "\n".join(righe) + "\n\n"
+                               f"Cancello gli originali?\n\n{elenco}\n\n"
+                               f"Le sottocartelle rimaste vuote verranno eliminate.", tipo="avviso",
+                   si="Cancella gli originali", no="Conserva gli originali"):
             M.cancella_originali(copiati, self.madre, self.scrivi)
             self.stato.evento(f"Cancellati {len(copiati)} file originali")
             self.scrivi(f"Cancellati {len(copiati)} file originali.")
@@ -2630,6 +2760,132 @@ def _prova_raggi_x(cartella, v):
     pipe.mem.pulisci_temporanei()
 
 
+def _prova_roman(cartella, v):
+    """File .asdf del Roman Space Telescope: ricerca, conversione in FITS (lettore
+    interno, compressione lz4 e zlib), filtri, coordinate, maschera dq; poi, se
+    installate, le librerie ufficiali asdf e gwcs."""
+    import roman_asdf as R
+    from astropy.wcs import WCS
+    rng = np.random.default_rng(7)
+    n = 400
+    w = WCS(naxis=2)
+    w.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    w.wcs.crval = [83.82, -5.39]                         # nebulosa di Orione (CAR-916.5)
+    w.wcs.crpix = [n / 2 + 0.3, n / 2 - 0.7]
+    s = 0.11 / 3600
+    c_, s_ = math.cos(math.radians(25)), math.sin(math.radians(25))
+    w.wcs.cd = [[-s * c_, s * s_], [s * s_, s * c_]]
+    w.wcs.set()
+    yy, xx = np.mgrid[:n, :n]
+    dati = rng.normal(0.5, 0.05, (n, n))
+    for _k in range(30):
+        y, x = rng.integers(10, n - 10, 2)
+        dati += 20 * np.exp(-((yy - y) ** 2 + (xx - x) ** 2) / (2 * 1.3 ** 2))
+    dati = dati.astype(np.float32)
+    dq = np.zeros((n, n), np.uint32)
+    dq[100:110, 200:230] = 1                             # DO_NOT_USE
+    dq[300, 300] = 2                                     # altro bit: il pixel resta valido
+    angoli = [(-0.5, -0.5), (-0.5, n - 0.5), (n - 0.5, n - 0.5), (n - 0.5, -0.5)]   # ordine di gwcs.footprint
+    vert = w.all_pix2world(np.array(angoli), 0)
+    s_region = "POLYGON ICRS " + " ".join(f"{a:.10f} {b:.10f}" for a, b in vert)
+
+    def meta(det, elemento="F158"):
+        return {"telescope": "ROMAN",
+                "instrument": R.NodoProva("asdf://stsci.edu/datamodels/roman/tags/wfi_mode-1.0.0",
+                                          {"name": "WFI", "detector": det, "optical_element": elemento}),
+                "exposure": {"exposure_time": 135.99, "start_time": "2026-11-02T16:51:32.000"},
+                "wcsinfo": {"s_region": s_region, "ra_ref": 83.82, "dec_ref": -5.39}}
+
+    dl = cartella / "mastDownload" / "ROMAN"
+    dl.mkdir(parents=True)
+    R.scrivi_asdf_prova(dl / "r0103502010001011001_0002_wfi07_f158_cal.asdf", {"meta": meta("WFI07")},
+                        {"data": dati, "dq": dq}, compressione="lz4")
+    R.scrivi_asdf_prova(dl / "r0103502010001011001_0002_wfi08_f158_cal.asdf", {"meta": meta("WFI08")},
+                        {"data": dati, "dq": dq}, compressione="zlib")
+    R.scrivi_asdf_prova(dl / "r0106305020001008001_0001_wfi14_dark_uncal.asdf", {"meta": meta("WFI14", "DARK")},
+                        {"data": np.zeros((4, 32, 32), np.uint16)})
+    R.scrivi_asdf_prova(dl / "r0106302073001005001_0001_wfi09_grism_cal.asdf", {"meta": meta("WFI09", "GRISM")},
+                        {"data": dati})
+    messaggi = []
+    trovati = M.trova_fits_da_rinominare(cartella, messaggi.append)
+    nomi = sorted(t["nuovo_nome"] for t in trovati)
+    v(nomi == ["f158_wfi07.fits", "f158_wfi08.fits"] and sum("Saltato" in m for m in messaggi) == 2,
+      f"Roman: trovati {nomi}, saltati {sum('Saltato' in m for m in messaggi)} (rampe _uncal e grism)")
+    copiati = M.copia_e_verifica(trovati, cartella, log=messaggi.append)
+    v(len(copiati) == 2, "Roman: .asdf (lz4 e zlib) convertiti in FITS, pixel verificati identici")
+    img = M.ImmagineFITS(cartella / "f158_wfi07.fits")
+    v(img.telescopio == "ROMAN" and img.filtro == "F158" and abs(img.lambda_um - 1.577) < 1e-3,
+      f"Roman: {img.telescopio} {img.strumento}, filtro {img.filtro}, λ {M.descrivi_lunghezza(img.lambda_um)}")
+    v(M.lunghezza_onda_um("F213", {"TELESCOP": "ROMAN"}) == 2.125 and
+      M.lunghezza_onda_um("F062", {"TELESCOP": "ROMAN"}) == 0.62, "Roman: lunghezze d'onda di tutti i filtri WFI")
+    prova = np.array([[0, 0], [n - 1, 0], [0, n - 1], [n - 1, n - 1], [123.4, 77.7], [n / 2, n / 2]])
+    a = w.all_pix2world(prova, 0)
+    b = img.wcs.all_pix2world(prova, 0)
+    err = float(np.max(np.hypot((a[:, 0] - b[:, 0]) * np.cos(np.radians(a[:, 1])), a[:, 1] - b[:, 1])) * 3600 / 0.11)
+    v(err < 0.05, f"Roman: coordinate dal contorno del campo (s_region), errore {err:.3f} pixel")
+    blocco = img.blocco(0, n, 0, n)
+    v(np.isnan(blocco[100:110, 200:230]).all() and np.isfinite(blocco[300, 300]),
+      "Roman: pixel DO_NOT_USE della maschera dq senza dati, gli altri bit no")
+    pipe = M.Pipeline(cartella, M.Memoria("ram", 2))
+    med, sig = M.stima_rumore_img(img)
+    scelte = {"nr": {"algo": "gaussiano", "valore": 1.0}, "bg": {"algo": "mediana", "box": 64},
+              "usa_bg": True, "stretch": {"algo": "asinh", "valore": 0.1}}
+    arr, _lim = pipe.elabora(img, scelte, (med, sig), log=lambda m: None)
+    v(np.isfinite(np.asarray(arr)).mean() > 0.95, "Roman: elaborazione completa del FITS convertito")
+    img.chiudi()
+    pipe.mem.pulisci_temporanei()
+    # librerie ufficiali (asdf + gwcs), se installate
+    try:
+        import asdf
+    except ImportError:
+        print("[info] libreria asdf non installata: provato solo il lettore interno", flush=True)
+        return
+    lib = cartella / "libreria"
+    lib.mkdir()
+    albero = {"roman": {"meta": meta("WFI01"), "data": dati, "dq": dq}}
+    albero["roman"]["meta"]["instrument"] = {"name": "WFI", "detector": "WFI01", "optical_element": "F158"}
+    gw = None
+    try:
+        from astropy.modeling import models
+        from gwcs import wcs as gwcs_wcs, coordinate_frames as cf
+        from astropy.coordinates import ICRS
+        trasf = ((models.Shift(-(w.wcs.crpix[0] - 1)) & models.Shift(-(w.wcs.crpix[1] - 1)))
+                 | models.AffineTransformation2D(matrix=np.array(w.wcs.cd), translation=[0, 0])
+                 | models.Pix2Sky_TAN() | models.RotateNative2Celestial(w.wcs.crval[0], w.wcs.crval[1], 180))
+        gw = gwcs_wcs.WCS(forward_transform=trasf, input_frame=cf.Frame2D(name="detector"),
+                          output_frame=cf.CelestialFrame(reference_frame=ICRS(), name="world"))
+        fp = gw.footprint(bounding_box=((-0.5, n - 0.5), (-0.5, n - 0.5)))
+        dist = float(np.max(np.abs(np.asarray(fp) - vert)) * 3600 / 0.11)
+        v(dist < 0.01, f"gwcs: ordine dei vertici del contorno come previsto (scarto {dist:.4f} px)")
+        albero["roman"]["meta"]["wcs"] = gw
+    except ImportError:
+        print("[info] libreria gwcs non installata: coordinate solo dal contorno del campo", flush=True)
+    af = asdf.AsdfFile(albero)
+    try:
+        af.write_to(lib / "r0001_wfi01_f158_cal.asdf", all_array_compression="lz4")
+        compressione = "lz4"
+    except Exception:
+        af.write_to(lib / "r0001_wfi01_f158_cal.asdf", all_array_compression="zlib")
+        compressione = "zlib"
+    f1 = R.FileRoman(lib / "r0001_wfi01_f158_cal.asdf")
+    i1, d1 = f1.info(), f1.immagine()
+    f1.chiudi()
+    f2 = R.FileRoman(lib / "r0001_wfi01_f158_cal.asdf", usa_libreria=False)
+    d2 = f2.immagine()
+    f2.chiudi()
+    v(i1["lettore"].startswith("asdf") and np.array_equal(d1, d2, equal_nan=True) and i1["filtro"] == "F158",
+      f"file scritto dalla libreria {i1['lettore']} ({compressione}): letto uguale dalla libreria e dal lettore interno")
+    trovati = M.trova_fits_da_rinominare(lib, lambda m: None)
+    copiati = M.copia_e_verifica(trovati, lib, log=lambda m: None)
+    im = M.ImmagineFITS(lib / copiati[0]["nuovo_nome"])
+    b = im.wcs.all_pix2world(prova, 0)
+    err = float(np.max(np.hypot((a[:, 0] - b[:, 0]) * np.cos(np.radians(a[:, 1])), a[:, 1] - b[:, 1])) * 3600 / 0.11)
+    origine = str(im.hdr_p.get("ROMANWCS", ""))
+    v(err < 0.05 and (gw is None or origine.startswith("GWCS")),
+      f"conversione con la libreria: coordinate «{origine[:40]}», errore {err:.3f} pixel")
+    im.chiudi()
+
+
 def _prova_interfaccia(madre, v):
     """Apre davvero la finestra del programma e prova menu, step, zoom delle
     anteprime, pulsanti degli strumenti e finestre di messaggio."""
@@ -2684,6 +2940,23 @@ def _prova_interfaccia(madre, v):
         v((madre / M.FILE_SCELTE_CSV).exists(), "File → Salva i progressi (con la tabella CSV delle scelte)")
     finally:
         app.destroy()
+
+
+def _prova_scelta_cartella(v):
+    """La finestra di scelta della cartella: ambiente ripulito per zenity."""
+    vecchio = dict(os.environ)
+    try:
+        os.environ["LD_LIBRARY_PATH"] = "/tmp/_MEIxxxx"
+        os.environ["LD_LIBRARY_PATH_ORIG"] = "/usr/lib/originale"
+        env = _ambiente_di_sistema()
+        v(env.get("LD_LIBRARY_PATH") == "/usr/lib/originale" and "LD_LIBRARY_PATH_ORIG" not in env,
+          "scelta della cartella: librerie di sistema ripristinate per la finestra di GNOME")
+    finally:
+        os.environ.clear()
+        os.environ.update(vecchio)
+    import shutil
+    print(f"[info] finestra di scelta della cartella: "
+          f"{'zenity (GNOME, ingrandibile)' if shutil.which('zenity') else 'Tk (zenity non installato)'}", flush=True)
 
 
 def autotest():
@@ -2858,6 +3131,10 @@ def autotest():
         cx.mkdir()
         _prova_raggi_x(cx, v)
         _prova_interfaccia(madre, v)
+        _prova_scelta_cartella(v)
+        cr = madre / "prova_roman"          # dopo la prova della finestra: niente domande sui file .asdf
+        cr.mkdir()
+        _prova_roman(cr, v)
         r = tk.Tk()
         r.withdraw()
         ttk.Style(r).theme_use("clam")

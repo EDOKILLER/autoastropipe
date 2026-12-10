@@ -13,6 +13,7 @@ chcp 65001 >nul
 cd /d "%~dp0"
 
 if not exist motore_aap.py goto mancante
+if not exist roman_asdf.py goto mancante
 if not exist openngc_compatto.csv goto mancante
 if not exist autoastropipe.py (
     echo ERRORE: autoastropipe.py non e' in questa cartella: %cd%
@@ -34,7 +35,7 @@ echo === 1/3  Ambiente Python temporaneo per la compilazione ===
 if not exist .venv-build (%PY% -m venv .venv-build || goto errore)
 call .venv-build\Scripts\activate.bat
 python -m pip install --upgrade pip || goto errore
-python -m pip install numpy scipy matplotlib astropy photutils reproject scikit-image PyWavelets pyvo pillow tifffile psutil pyinstaller || goto errore
+python -m pip install numpy scipy matplotlib astropy photutils reproject scikit-image PyWavelets pyvo pillow tifffile psutil asdf asdf-astropy gwcs lz4 pyinstaller || goto errore
 
 echo === 2/3  Creazione dell'eseguibile (qualche minuto) ===
 pyinstaller --noconfirm --clean --onefile --windowed ^
@@ -47,6 +48,14 @@ pyinstaller --noconfirm --clean --onefile --windowed ^
     --collect-all pywt ^
     --collect-all pyvo ^
     --collect-all erfa ^
+    --collect-all asdf ^
+    --collect-all asdf_astropy ^
+    --collect-all asdf_standard ^
+    --collect-all asdf_transform_schemas ^
+    --collect-all asdf_coordinates_schemas ^
+    --collect-all asdf_wcs_schemas ^
+    --collect-all gwcs ^
+    --collect-all lz4 ^
     --collect-submodules scipy ^
     --collect-binaries scipy ^
     --collect-submodules matplotlib ^
@@ -73,6 +82,15 @@ pyinstaller --noconfirm --clean --onefile --windowed ^
     --copy-metadata imageio ^
     --copy-metadata networkx ^
     --copy-metadata requests ^
+    --copy-metadata asdf ^
+    --copy-metadata asdf-astropy ^
+    --copy-metadata asdf-standard ^
+    --copy-metadata asdf-transform-schemas ^
+    --copy-metadata asdf-coordinates-schemas ^
+    --copy-metadata asdf-wcs-schemas ^
+    --copy-metadata gwcs ^
+    --copy-metadata lz4 ^
+    --hidden-import roman_asdf ^
     --add-data "openngc_compatto.csv;." ^
     --hidden-import matplotlib.backends.backend_tkagg ^
     --hidden-import PIL._tkinter_finder ^
@@ -113,7 +131,7 @@ pause
 exit /b 0
 
 :mancante
-echo ERRORE: autoastropipe.py, motore_aap.py e openngc_compatto.csv devono essere in questa cartella.
+echo ERRORE: autoastropipe.py, motore_aap.py, roman_asdf.py e openngc_compatto.csv devono essere in questa cartella.
 pause
 exit /b 1
 

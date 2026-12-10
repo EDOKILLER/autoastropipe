@@ -10,8 +10,8 @@
 set -e
 cd "$(dirname "$(readlink -f "$0")")"
 
-if [ ! -f autoastropipe.py ] || [ ! -f motore_aap.py ] || [ ! -f openngc_compatto.csv ]; then
-    echo "ERRORE: autoastropipe.py e motore_aap.py e openngc_compatto.csv devono essere in questa cartella ($(pwd))."
+if [ ! -f autoastropipe.py ] || [ ! -f motore_aap.py ] || [ ! -f roman_asdf.py ] || [ ! -f openngc_compatto.csv ]; then
+    echo "ERRORE: autoastropipe.py, motore_aap.py, roman_asdf.py e openngc_compatto.csv devono essere in questa cartella ($(pwd))."
     exit 1
 fi
 
@@ -24,7 +24,7 @@ echo "=== 2/4  Ambiente Python temporaneo per la compilazione ==="
 [ -d .venv-build ] || python3 -m venv .venv-build
 source .venv-build/bin/activate
 python -m pip install --upgrade pip
-python -m pip install numpy scipy matplotlib astropy photutils reproject scikit-image PyWavelets pyvo pillow tifffile psutil pyinstaller
+python -m pip install numpy scipy matplotlib astropy photutils reproject scikit-image PyWavelets pyvo pillow tifffile psutil asdf asdf-astropy gwcs lz4 pyinstaller
 
 echo "=== 3/4  Creazione dell'eseguibile (qualche minuto) ==="
 pyinstaller --noconfirm --clean --onefile --windowed \
@@ -37,6 +37,14 @@ pyinstaller --noconfirm --clean --onefile --windowed \
     --collect-all pywt \
     --collect-all pyvo \
     --collect-all erfa \
+    --collect-all asdf \
+    --collect-all asdf_astropy \
+    --collect-all asdf_standard \
+    --collect-all asdf_transform_schemas \
+    --collect-all asdf_coordinates_schemas \
+    --collect-all asdf_wcs_schemas \
+    --collect-all gwcs \
+    --collect-all lz4 \
     --collect-submodules scipy \
     --collect-binaries scipy \
     --collect-submodules matplotlib \
@@ -63,6 +71,15 @@ pyinstaller --noconfirm --clean --onefile --windowed \
     --copy-metadata imageio \
     --copy-metadata networkx \
     --copy-metadata requests \
+    --copy-metadata asdf \
+    --copy-metadata asdf-astropy \
+    --copy-metadata asdf-standard \
+    --copy-metadata asdf-transform-schemas \
+    --copy-metadata asdf-coordinates-schemas \
+    --copy-metadata asdf-wcs-schemas \
+    --copy-metadata gwcs \
+    --copy-metadata lz4 \
+    --hidden-import roman_asdf \
     --add-data "openngc_compatto.csv:." \
     --hidden-import matplotlib.backends.backend_tkagg \
     --hidden-import PIL._tkinter_finder \

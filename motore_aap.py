@@ -12,8 +12,9 @@ Tutte le operazioni di calcolo, senza interfaccia grafica:
   - stack bianco e nero e RGB riproiettando con il WCS
   - analisi scientifiche e oggetti con nome nel campo (SIMBAD)
   - stato della pipeline (JSON) e file di log
+  - file .asdf del Roman Space Telescope, convertiti in FITS (modulo roman_asdf)
 
-© 2026 Edoardo Battistel - AutoAstroPipe versione 2.1
+© 2026 Edoardo Battistel - AutoAstroPipe versione 2.2
 """
 
 import colorsys
@@ -38,7 +39,7 @@ from scipy import ndimage as ndi
 NOME_PROGRAMMA = "AutoAstroPipe"
 SIGLA = "AAP"
 AUTORE = "Edoardo Battistel"
-VERSIONE = "2.1"
+VERSIONE = "2.2"
 ANNO = "2026"
 COPYRIGHT = f"© {ANNO} {AUTORE}"
 FIRMA = f"© {AUTORE}"
@@ -54,6 +55,8 @@ def _ascii(testo):
     t = unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode("ascii")
     return "".join(c for c in t if 32 <= ord(c) < 127)
 
+
+import roman_asdf
 
 from astropy.io import fits
 from astropy.wcs import WCS, FITSFixedWarning
@@ -362,6 +365,9 @@ def rileva_filtro(hdr_p, hdr_s, nome_file=""):
         base = re.sub(r"[^a-z0-9]+", "_", cand.lower()).strip("_") or "filtro"
     if "CHANDRA" in tel and str(h.get("CONTENT", "")).upper().startswith("LORES"):
         base += "_intero"               # tutto il campo a bassa risoluzione (doppione ridotto)
+    det = str(h.get("DETECTOR", "")).strip().lower()
+    if "ROMAN" in tel and det and str(h.get("ROMANLIV", "L2")).upper() != "L3":
+        base += "_" + re.sub(r"[^a-z0-9]+", "", det)   # Roman: 18 rivelatori per esposizione (f158_wfi07)
     return cand, base
 
 
@@ -392,6 +398,8 @@ def lunghezza_onda_um(filtro, hdr_p=None, hdr_s=None):
             return d / 100.0
         if "HST" in tel or "HUBBLE" in tel or strum in ("ACS", "WFC3", "WFPC2", "NICMOS", "STIS"):
             return d / 1000.0
+        if "ROMAN" in tel or strum == "WFI":                # Roman: F158 = 1,58 µm (non 0,158)
+            return roman_asdf.unita_lunghezza_onda_filtro(f)
         return d / 1000.0 if d >= 150 else d / 100.0
     chiave = re.sub(r"[^A-Z0-9_]", "", f.replace("-", "_").replace(" ", "_"))
     if chiave in LUNGHEZZE_NOTE_UM:
@@ -425,6 +433,29 @@ def _hdu_scientifica(hdul):
             if h.get("NAXIS1", 0) > 1 and h.get("NAXIS2", 0) > 1:
                 return i
     raise ValueError("nessuna immagine 2D nel file")
+
+
+def motivo_file_illeggibile(percorso, errore=None):
+    """Spiegazione in parole semplici di un FITS che non si apre: spesso è un
+    messaggio d'errore del server salvato al posto del file."""
+    p = Path(percorso)
+    try:
+        dim = p.stat().st_size
+        with open(p, "rb") as f:
+            testa = f.read(512)
+    except OSError as e:
+        return f"non leggibile ({e})"
+    if p.name.lower().endswith(".gz") and testa.startswith(b"\x1f\x8b"):
+        return f"FITS compresso danneggiato o incompleto ({errore})"
+    if not testa.startswith(b"SIMPLE"):
+        testo = " ".join(r.strip() for r in testa.decode("utf-8", "replace").splitlines()
+                         if r.strip() and ":" not in r[:30])[:160]
+        return (f"NON è un FITS ({dim} byte): probabilmente lo scaricamento non è riuscito e il server "
+                f"ha mandato un messaggio al posto del file" + (f" («{testo}»)" if testo else "")
+                + ". Riscaricalo (Ricerca archivi 1.6 lo fa da sola).")
+    if dim % 2880:
+        return f"FITS incompleto ({dim} byte, non multiplo di 2880): riscaricalo"
+    return f"FITS danneggiato ({type(errore).__name__}: {errore})"
 
 
 def leggi_intestazioni(percorso):
@@ -582,14 +613,56 @@ def elenca_file_pipeline(madre):
     return sorted(p for p in madre.iterdir() if p.is_file() and e_fits(p) and not e_output(p))
 
 
-def trova_fits_da_rinominare(madre, log=print):
-    """FITS nelle sottocartelle (a qualsiasi profondità) con il nome proposto."""
+def e_asdf(p):
+    return roman_asdf.e_asdf(p)
+
+
+def asdf_da_convertire(madre):
+    """File .asdf di Roman nella cartella madre e nelle sottocartelle."""
+    madre = Path(madre)
+    return sorted(p for p in madre.rglob("*") if p.is_file() and e_asdf(p)
+                  and not any(c in p.parts for c in CARTELLE_CACHE))
+
+
+def _voce_roman(p, madre, log):
+    """Voce della tabella di rinomina per un file Roman .asdf (None se non adatto)."""
+    try:
+        info = roman_asdf.leggi_info(p)
+    except Exception as e:
+        log(f"Saltato {p.name}: file ASDF non leggibile ({type(e).__name__}: {e})")
+        return None
+    problema = roman_asdf.problema_immagine(info)
+    if problema:
+        log(f"Saltato {p.name}: {problema}")
+        return None
+    forma = tuple(info["forma"][-2:])
+    tel = f"{info['telescopio']} {info['strumento']}"
+    return dict(percorso=p, relativo=str(p.relative_to(madre)), filtro=info["filtro"],
+                base=roman_asdf.nome_base(info), lambda_um=info["lambda_um"], forma=forma,
+                telescopio=info["telescopio"], strumento=f"{info['strumento']} {info['rivelatore']}".strip(),
+                dimensione=forma[0] * forma[1] * 4 + 20000, nuovo_nome="", asdf=True,
+                livello=info["livello"], descrizione=f"{tel} {info['livello']}")
+
+
+def trova_fits_da_rinominare(madre, log=print, salta=()):
+    """FITS nelle sottocartelle (a qualsiasi profondità) con il nome proposto, e
+    file .asdf di Roman (anche nella cartella madre), che verranno convertiti in FITS.
+    'salta' = percorsi relativi dei file .asdf già convertiti in passato."""
     madre = Path(madre)
     trovati = []
+    salta = set(salta)
     for p in sorted(madre.rglob("*")):
-        if not p.is_file() or not e_fits(p) or p.parent == madre:
+        if not p.is_file() or any(c in p.parts for c in CARTELLE_CACHE):
             continue
-        if any(c in p.parts for c in CARTELLE_CACHE):
+        if e_asdf(p):
+            if str(p.relative_to(madre)) in salta:
+                log(f"{p.name}: già convertito in FITS in precedenza, lo salto")
+                continue
+            voce = _voce_roman(p, madre, log)
+            if voce:
+                trovati.append(voce)
+            continue
+        if not e_fits(p) or p.parent == madre:
             continue
         try:
             hp, hs, _, shape = leggi_intestazioni(p)
@@ -645,7 +718,9 @@ def _md5(percorso, blocco=8 * 1024 * 1024):
 
 def copia_e_verifica(trovati, madre, progresso=None, log=print):
     """Copia ogni file nella cartella madre con il nuovo nome e verifica che la
-    copia sia identica (dimensione + MD5). I file .gz vengono decompressi."""
+    copia sia identica (dimensione + MD5). I file .gz vengono decompressi.
+    I file Roman .asdf vengono convertiti in FITS e si verifica che i pixel
+    del FITS siano identici a quelli letti dall'ASDF."""
     madre = Path(madre)
     copiati = []
     for n, t in enumerate(trovati, 1):
@@ -653,6 +728,25 @@ def copia_e_verifica(trovati, madre, progresso=None, log=print):
         if progresso:
             progresso(n, len(trovati), t["relativo"])
         src = t["percorso"]
+        if t.get("asdf"):
+            try:
+                ok, descr, _info = roman_asdf.converti_in_fits(
+                    src, dest, log, creatore=f"{NOME_PROGRAMMA} {VERSIONE}", autore=AUTORE,
+                    nota_ascii=f"{COPYRIGHT_ASCII} - convertito con {NOME_PROGRAMMA} ({SIGLA}) {VERSIONE}")
+                t["wcs"] = descr
+            except Exception as e:
+                log(f"ERRORE nella conversione di {t['relativo']}: {type(e).__name__}: {e}")
+                ok = False
+            if ok:
+                copiati.append(t)
+                log(f"{t['relativo']}  ->  {t['nuovo_nome']}  (Roman {t.get('livello', '')}; coordinate: {t.get('wcs')})")
+            else:
+                log(f"ERRORE: conversione non riuscita di {t['relativo']} (l'originale NON verrà cancellato)")
+                try:
+                    dest.unlink()
+                except OSError:
+                    pass
+            continue
         if src.name.lower().endswith(".gz"):
             with fits.open(src) as hdul:
                 hdul.writeto(dest, overwrite=False)
