@@ -1,0 +1,95 @@
+AUTOASTROPIPE (AAP) 2.0 - dall'immagine FITS grezza all'analisi scientifica
+==========================================================================
+© 2026 Edoardo Battistel          (fino alla versione 1.4 si chiamava "Pipeline FITS")
+
+Per FITS di telescopi spaziali e a terra, in qualsiasi banda (UV, visibile,
+infrarosso, raggi X...). Funziona su Ubuntu/Linux e Windows 11.
+
+File di questa cartella
+-----------------------
+  autoastropipe.py             il programma (finestra)
+  motore_aap.py                i calcoli (deve stare accanto ad autoastropipe.py)
+  openngc_compatto.csv         catalogo NGC/IC/Messier per gli oggetti con nome senza Internet
+  OpenNGC_licenza_CC-BY-SA-4.0.txt  licenza del catalogo (OpenNGC di Mattia Verga,
+                               https://github.com/mattiaverga/OpenNGC)
+  crea_eseguibile_ubuntu.sh    crea l'eseguibile AutoAstroPipe per Ubuntu
+  crea_eseguibile_windows.bat  crea AutoAstroPipe.exe per Windows 11
+  documentazione/              manuale completo in .docx e .pdf
+
+Creare l'eseguibile (una volta per sistema)
+-------------------------------------------
+UBUNTU:   cd ~/Claude/Astropy/programma_autoastropipe/versione_2.0
+          bash crea_eseguibile_ubuntu.sh
+WINDOWS:  installa Python da python.org ("Add python.exe to PATH"),
+          poi doppio clic su crea_eseguibile_windows.bat
+Alla fine viene eseguito un AUTOTEST completo (deve dire "AUTOTEST SUPERATO"):
+apre per qualche secondo anche la finestra del programma per provarla.
+Le vecchie icone "Pipeline FITS" vengono tolte dal menu e dalla Scrivania.
+
+Barra dei menu
+--------------
+  File          Nuova analisi... (Ctrl+N)   chiede la cartella madre di una nuova
+                                            analisi; quella attuale resta salvata
+                Apri una cartella madre... (Ctrl+O)  riprende un'analisi salvata
+                Salva i progressi (Ctrl+S)  salva scelte, log e aap_scelte.csv
+                Esporta le scelte in CSV
+                Esci (Ctrl+Q)
+  Opzioni       Ingrandisci / Riduci il testo, Testo normale (Ctrl + / Ctrl − / Ctrl 0)
+                Anteprime più grandi / più piccole
+                Firma © sulle immagini salvate
+                Dopo la prima scelta passa da solo al file successivo
+  Step          vai direttamente a una delle 7 sezioni (anche Alt+1 ... Alt+7
+                oppure la tendina "Step" in alto a destra)
+  Informazioni  versione e autore; dove sono i file dell'analisi
+
+All'avvio il programma riapre l'ultima analisi, per continuare da dove eri rimasto.
+
+Le sezioni (si aprono e chiudono con un clic sul titolo)
+--------------------------------------------------------
+1. CARTELLA MADRE E FILE
+   - "Scegli la cartella madre": la cartella con i FITS (anche in sottocartelle).
+   - "Rinomina e copia": ogni FITS prende il nome del suo filtro (f090.fits,
+     f1130.fits; doppioni f090a, f090b) e viene copiato nella cartella madre,
+     verificando che la copia sia identica. Poi chiede se cancellare gli originali.
+   - Tabella dei file: clic su una riga = includi / escludi.
+   - Memoria: Ibrida (consigliata), Solo RAM (veloce), Solo disco (poca RAM).
+
+2. RIDUZIONE DEL RUMORE  -  3. SOTTRAZIONE DEL FONDO  -  4. STRETCHING
+   Per ogni file: scegli algoritmo e valori, premi "Calcola le anteprime" e
+   CLICCA sull'immagine migliore. La scelta viene salvata.
+   - La PRIMA scelta di un file passa da sola al file successivo.
+   - Se il file aveva già una scelta, cliccando un'altra anteprima la scelta
+     cambia e si RESTA sullo stesso file (niente avanti e indietro).
+   - Quando tutti i file hanno una scelta, il programma chiede se passare allo
+     step successivo.
+   Anteprime piccole? Usa "Anteprime − / +" sopra le immagini: con + le
+   anteprime diventano più grandi (meno per riga) e si scorrono con la barra
+   o la rotellina.
+   Sopra le immagini ci sono i pulsanti grandi Intera, ◀, ▶, Sposta, Zoom,
+   Salva (al posto delle icone piccole). Sposta e Zoom diventano arancioni
+   quando sono attivi: ripremili per tornare a cliccare sulle anteprime.
+
+5. STACK IN BIANCO E NERO  -  6. STACK RGB  -  7. ANALISI SCIENTIFICHE
+   Come nella versione 1.4 (riproiezione WCS, ritaglio a mano o automatico,
+   colorazione cromatica, analisi e oggetti con nome con SIMBAD o OpenNGC).
+   Dopo ogni salvataggio di stack B/N e RGB viene scritto anche aap_scelte.csv.
+
+File salvati nella cartella madre
+---------------------------------
+  aap_stato.json          tutte le scelte (si riprende da dove si era rimasti)
+  aap_log.txt             registro leggibile delle scelte e cronologia
+  aap_scelte.csv          tabella di tutte le scelte, una riga per file
+                          (separatore ';', si apre con LibreOffice / Excel)
+  stack_bn.*, stack_rgb.*, analisi_*.*, *.csv
+  _aap_cache/             file temporanei (si può cancellare a lavoro finito)
+Le analisi fatte con la versione 1.4 (pipeline_stato.json) si riprendono
+semplicemente aprendo la loro cartella.
+
+Autore e firma
+--------------
+  Il titolo della finestra riporta «AutoAstroPipe (AAP) 2.0 — © 2026 Edoardo Battistel».
+  I FITS salvati hanno nell'intestazione AUTHOR = Edoardo Battistel e
+  CREATOR = AutoAstroPipe 2.0. Con "Firma © sulle immagini salvate" (menu
+  Opzioni, attiva di base) le immagini hanno la scritta «© Edoardo Battistel».
+
+Preferenze: ~/.autoastropipe.json      Errori dell'eseguibile: ~/.autoastropipe.log
