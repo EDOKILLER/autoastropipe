@@ -1396,7 +1396,7 @@ class App(tk.Tk):
     def rumore(self, nome):
         s = self.scelte(nome)
         if not s.get("rumore"):
-            s["rumore"] = list(M.stima_rumore(self.immagine(nome).dati))
+            s["rumore"] = list(M.stima_rumore_img(self.immagine(nome)))
             self.stato.salva()
         return tuple(s["rumore"])
 
@@ -1476,10 +1476,19 @@ class App(tk.Tk):
         self.nomi = [x.name for x in M.elenca_file_pipeline(self.madre)] if self.madre else []
         self.tab_file.delete(*self.tab_file.get_children())
         for n in self.nomi:
+            nuovo = self.stato is not None and n not in self.stato.dati["file"]
             s = self.scelte(n)
             try:
                 img = self.immagine(n)
                 filtro, lam = img.filtro, M.descrivi_lunghezza(img.lambda_um)
+                if img.conteggi:
+                    filtro = f"{filtro} · X"
+                if nuovo and img.campo_ridotto:
+                    # Chandra: l'immagine di tutto il campo a bassa risoluzione è un doppione
+                    # di quella centrale a piena risoluzione: esclusa di base
+                    s["incluso"] = False
+                    self.scrivi(f"{n}: immagine Chandra di tutto il campo a bassa risoluzione, "
+                                f"esclusa di base (clic sulla riga per includerla)")
                 s.setdefault("filtro", filtro)
                 s.setdefault("lambda_um", img.lambda_um)
             except Exception as e:
@@ -1778,6 +1787,9 @@ class App(tk.Tk):
         if fase == "nr":
             algo = self._chiave(M.ALGORITMI_NR, self.var_nr_algo.get())
             valori = self.ed_nr.valori()
+            if self.immagine(nome).conteggi and algo == "gaussiano":
+                # raggi X: servono sfocature più ampie (pochi fotoni per pixel)
+                valori = sorted(set(valori) | {4.0, 6.0, 8.0})
         elif fase == "bg":
             algo = self._chiave(M.ALGORITMI_FONDO, self.var_bg_algo.get())
             valori = self.ed_bg.valori()
@@ -1854,7 +1866,10 @@ class App(tk.Tk):
         self.visore.griglia(pannelli, f"{titoli[fase]} — {nome}{inc}: clicca sull'immagine migliore",
                             clic=lambda dati, ev: self._scelta(fase, nome, dati), scelto=scelto)
         self.visore.imposta_navigazione(lambda d: self._vai_file(fase, d), ("◀  File precedente", "File successivo  ▶"))
-        self.visore.info(f"Scelta attuale: {self._testo_scelta(fase, scelto)}" if scelto else "Nessuna scelta per questo file")
+        info = f"Scelta attuale: {self._testo_scelta(fase, scelto)}" if scelto else "Nessuna scelta per questo file"
+        if fase == "nr" and self.immagine(nome).conteggi:
+            info += "   ·   Raggi X: consigliata la sfocatura gaussiana (sigma 2–6)"
+        self.visore.info(info)
 
     def _testo_scelta(self, fase, d):
         if not d:
@@ -2446,6 +2461,9 @@ class App(tk.Tk):
         self._salva_cfg("formato_an", fmt)
         max_nomi = self.num_nomi.get()
         self._salva_cfg("max_nomi", max_nomi)
+        immagini_x = [self.immagine(n) for n in self.inclusi() if self.immagine(n).conteggi]
+        if "raggi_x" in scelte and not immagini_x:
+            scelte = [k for k in scelte if k != "raggi_x"]      # nessun file a raggi X: si salta
 
         def lavoro(log, prog):
             d, w, f = M.carica_stack(p)
@@ -2458,6 +2476,8 @@ class App(tk.Tk):
                 try:
                     if k == "oggetti":
                         fig, righe = M.analisi_oggetti(d, w, max_nomi=max_nomi, log=log)
+                    elif k == "raggi_x":
+                        fig, righe = M.analisi_raggi_x(immagini_x, log=log)
                     else:
                         fig, righe = M.FUNZIONI_ANALISI[k](d, w)
                     pf = M.salva_figura(fig, self.madre / f"analisi_{k}", fmt, firma=self.var_firma.get())
@@ -2538,6 +2558,76 @@ def _fits_sintetico(percorso, filtro, rot_deg=0.0, scala_as=0.06, n=700, buco=Tr
     sci = fits.ImageHDU(d.astype(np.float32), header=w.to_header(), name="SCI")
     Path(percorso).parent.mkdir(parents=True, exist_ok=True)
     fits.HDUList([fits.PrimaryHDU(header=hp), sci]).writeto(percorso, overwrite=True)
+
+
+def _chandra_sintetico(percorso, lores=False, seme=5):
+    """Immagine a conteggi di fotoni come quelle di Chandra: chip inclinato,
+    fondo di ~0,05 fotoni per pixel, nebulosa e sorgenti puntiformi, 0 fuori dal chip."""
+    from astropy.io import fits
+    from astropy.wcs import WCS
+    rng = np.random.default_rng(seme)
+    n = 600 if not lores else 75
+    yy, xx = np.mgrid[:n, :n]
+    c, s_ = math.cos(math.radians(12)), math.sin(math.radians(12))
+    u, w_ = (xx - n / 2) * c + (yy - n / 2) * s_, -(xx - n / 2) * s_ + (yy - n / 2) * c
+    chip = (np.abs(u) < n * 0.32) & (np.abs(w_) < n * 0.32)
+    tasso = 0.05 + 3.0 * np.exp(-((xx - n / 2) ** 2 + (yy - n / 2) ** 2) / (2 * (n / 12) ** 2))
+    for k in range(12):
+        y, x = rng.integers(n // 4, 3 * n // 4, 2)
+        tasso += 40 * np.exp(-((yy - y) ** 2 + (xx - x) ** 2) / (2 * 1.2 ** 2))
+    if lores:
+        tasso *= 64
+    d = np.where(chip, rng.poisson(tasso), 0).astype(np.int32)
+    w = WCS(naxis=2)
+    w.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    w.wcs.crval = [14.77, -72.18]
+    w.wcs.crpix = [n / 2, n / 2]
+    sc = (0.492 if not lores else 3.936) / 3600
+    w.wcs.cdelt = [-sc, sc]
+    h = w.to_header()
+    h["TELESCOP"], h["INSTRUME"], h["OBJECT"] = "CHANDRA", "ACIS", "prova"
+    h["EXPOSURE"], h["CONTENT"], h["HDUCLAS2"] = 800.0, "LORESIMG" if lores else "HIRESIMG", "TOTAL"
+    Path(percorso).parent.mkdir(parents=True, exist_ok=True)
+    fits.PrimaryHDU(d, header=h).writeto(percorso, overwrite=True)
+    return d, chip
+
+
+def _prova_raggi_x(cartella, v):
+    """Immagini Chandra: lo 0 resta un dato, i pixel fuori dal rivelatore no."""
+    p = cartella / "acisf00001N001_cntr_img2.fits"
+    conteggi, chip = _chandra_sintetico(p)
+    _chandra_sintetico(cartella / "acisf00001N001_full_img2.fits", lores=True)
+    img = M.ImmagineFITS(p)
+    lores = M.ImmagineFITS(cartella / "acisf00001N001_full_img2.fits")
+    v(img.conteggi and img.base == "broad" and lores.base == "broad_intero" and lores.campo_ridotto,
+      f"Chandra riconosciuto: raggi X, banda {img.filtro} ({M.descrivi_lunghezza(img.lambda_um)}), "
+      f"nomi {img.base} / {lores.base}")
+    b = img.blocco(0, img.shape[0], 0, img.shape[1])
+    dentro = np.isfinite(b)
+    zeri_dentro = float((b[dentro] == 0).mean())
+    v(abs(dentro.mean() - chip.mean()) < 0.05 and zeri_dentro > 0.5,
+      f"raggi X: zeri validi tenuti ({zeri_dentro:.0%} dei pixel del chip), fuori dal chip senza dati "
+      f"({1 - dentro.mean():.0%} dell'immagine)")
+    v(M.trova_zone_rovinate(img) == [], "raggi X: nessuna 'zona rovinata' inventata dove mancano fotoni")
+    med, sig = M.stima_rumore_img(img)
+    v(math.isfinite(sig) and sig > 0, f"raggi X: fondo {med:.3g}, rumore {sig:.3g}")
+    pipe = M.Pipeline(cartella, M.Memoria("ram", 2))
+    scelte = {"nr": {"algo": "gaussiano", "valore": 3.0}, "bg": {"algo": "mediana", "box": 128},
+              "usa_bg": True, "stretch": {"algo": "asinh", "valore": 0.1}}
+    a, lim = pipe.elabora(img, scelte, (med, sig), log=lambda m: None)
+    a = np.asarray(a)
+    ok = np.isfinite(a)
+    v(abs(ok.mean() - chip.mean()) < 0.05 and float(np.nanstd(a)) > 0.05,
+      f"raggi X: elaborazione completa (sfocatura 3 px, fondo, asinh), contrasto {float(np.nanstd(a)):.2f}")
+    fig, righe = M.analisi_raggi_x([img, lores])
+    tot = int(righe[0]["conteggi_totali"])
+    v(tot == int(conteggi.sum()) and righe[0]["esposizione_s"] == "800.0",
+      f"analisi raggi X: {tot} fotoni, {righe[0]['conteggi_al_secondo']} al secondo")
+    q = M.salva_figura(fig, cartella / "analisi_raggi_x", "PNG 8 bit")
+    v(q.stat().st_size > 5000, "analisi raggi X: figura con mappa del flusso e profilo")
+    img.chiudi()
+    lores.chiudi()
+    pipe.mem.pulisci_temporanei()
 
 
 def _prova_interfaccia(madre, v):
@@ -2725,6 +2815,8 @@ def autotest():
         M.salva_immagine(rgb, madre / "stack_rgb.tif", "TIFF 16 bit")
         v((madre / "stack_rgb.tif").stat().st_size > 1000, "RGB salvato (FITS a 3 piani + TIFF 16 bit)")
         for k in M.ANALISI:
+            if k == "raggi_x":
+                continue                    # provata a parte con un'immagine Chandra simulata
             if k == "oggetti":
                 fig, righe = M.analisi_oggetti(d, w2, oggetti=[dict(nome="NGC 346", nome_simbad="NGC 346",
                     altri_nomi="", ra=14.77, dec=-72.18, x=d.shape[1] / 2, y=d.shape[0] / 2, tipo="Cl*",
@@ -2762,6 +2854,9 @@ def autotest():
         mem.pulisci_temporanei()
         for im in imgs + [img]:
             im.chiudi()
+        cx = madre / "prova_chandra"
+        cx.mkdir()
+        _prova_raggi_x(cx, v)
         _prova_interfaccia(madre, v)
         r = tk.Tk()
         r.withdraw()

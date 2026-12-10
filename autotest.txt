@@ -1,4 +1,4 @@
-AUTOTEST AutoAstroPipe (AAP) 2.0 - © 2026 Edoardo Battistel
+AUTOTEST AutoAstroPipe (AAP) 2.1 - © 2026 Edoardo Battistel
 [ok] nomi dai filtri: ['f090.fits', 'f200a.fits', 'f200b.fits']
 [ok] copia verificata, originali e cartelle vuote cancellati
 [ok] filtro F090W, λ 0.9 µm, WCS
@@ -7,7 +7,7 @@ AUTOTEST AutoAstroPipe (AAP) 2.0 - © 2026 Edoardo Battistel
 [ok] riduzione rumore 'gaussiano' (0.1 s), SNR 47.5 -> 244.4
 [ok] riduzione rumore 'mediano' (0.1 s), SNR 47.5 -> 299.2
 [ok] riduzione rumore 'box' (0.1 s), SNR 47.5 -> 283.8
-[ok] riduzione rumore 'wavelet' (0.6 s), SNR 47.5 -> 127.4
+[ok] riduzione rumore 'wavelet' (0.7 s), SNR 47.5 -> 127.4
 [ok] riduzione rumore 'tv' (0.1 s), SNR 47.5 -> 259.4
 [ok] riduzione rumore 'nlmeans' (0.3 s), SNR 47.5 -> 314.0
 [ok] fondo 'mediana' mediana 12.42
@@ -57,6 +57,13 @@ AUTOTEST AutoAstroPipe (AAP) 2.0 - © 2026 Edoardo Battistel
 [ok] stato e log (aap_log.txt)
 [ok] lavoro salvato con la versione 1.4 (pipeline_stato.json) ripreso
 [ok] CSV di tutte le scelte (aap_scelte.csv, 1 righe)
+[ok] Chandra riconosciuto: raggi X, banda BROAD (2.4 keV), nomi broad / broad_intero
+[ok] raggi X: zeri validi tenuti (78% dei pixel del chip), fuori dal chip senza dati (59% dell'immagine)
+[ok] raggi X: nessuna 'zona rovinata' inventata dove mancano fotoni
+[ok] raggi X: fondo 0, rumore 0.711
+[ok] raggi X: elaborazione completa (sfocatura 3 px, fondo, asinh), contrasto 0.32
+[ok] analisi raggi X: 58800 fotoni, 73.5 al secondo
+[ok] analisi raggi X: figura con mappa del flusso e profilo
 [ok] barra dei menu: File / Opzioni / Step / Informazioni
 [ok] scelta dello step: aperte tutte le 7 sezioni
 [ok] cartella madre aperta nella finestra (3 file)

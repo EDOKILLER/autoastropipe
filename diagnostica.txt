@@ -1,3 +1,3 @@
-DIAGNOSTICA AutoAstroPipe - 2026-10-31 12:41
+DIAGNOSTICA AutoAstroPipe - 2026-11-03 09:37
 [ERRORE] SIMBAD: ConnectionError: SIMBAD non raggiungibile (simbad.cds.unistra.fr: DALFormatError; simbad.cfa.harvard.edu: DALQueryError). Controlla la connessione a Internet e riprova più tardi.
 [ok] catalogo OpenNGC incluso: 1 oggetti nel campo di NGC 346: NGC 346

@@ -1,4 +1,4 @@
-AUTOASTROPIPE (AAP) 2.0 - dall'immagine FITS grezza all'analisi scientifica
+AUTOASTROPIPE (AAP) 2.1 - dall'immagine FITS grezza all'analisi scientifica
 ==========================================================================
 © 2026 Edoardo Battistel          (fino alla versione 1.4 si chiamava "Pipeline FITS")
 
@@ -18,7 +18,7 @@ File di questa cartella
 
 Creare l'eseguibile (una volta per sistema)
 -------------------------------------------
-UBUNTU:   cd ~/Claude/Astropy/programma_autoastropipe/versione_2.0
+UBUNTU:   cd ~/Claude/Astropy/programma_autoastropipe/versione_2.1
           bash crea_eseguibile_ubuntu.sh
 WINDOWS:  installa Python da python.org ("Add python.exe to PATH"),
           poi doppio clic su crea_eseguibile_windows.bat
@@ -74,6 +74,21 @@ Le sezioni (si aprono e chiudono con un clic sul titolo)
    colorazione cromatica, analisi e oggetti con nome con SIMBAD o OpenNGC).
    Dopo ogni salvataggio di stack B/N e RGB viene scritto anche aap_scelte.csv.
 
+Immagini a raggi X (Chandra, XMM-Newton...)  — novità della 2.1
+---------------------------------------------
+  Vengono riconosciute da sole (nella tabella il filtro ha « · X», λ in keV).
+  Lo 0 resta un dato valido (nessun fotone): sono "senza dati" solo i pixel
+  fuori dal rivelatore. Niente zone rovinate inventate, fondo e rumore
+  calcolati dentro il rivelatore.
+  Chandra fornisce "cntr_img2" (centro a piena risoluzione) e "full_img2"
+  (tutto il campo, ridotto 8 volte): la seconda è un doppione ed è esclusa di
+  base (clic sulla riga per includerla).
+  Rumore: usa la sfocatura gaussiana; per questi file le anteprime aggiungono
+  da sole i valori 4, 6, 8 pixel.
+  Analisi: tutte funzionano sugli stack con file X; in più "Raggi X: conteggi,
+  flusso e profilo" lavora sui fotoni originali (fotoni al secondo, mappa del
+  flusso, profilo di brillanza con errori di Poisson) e scrive analisi_raggi_x.csv.
+
 File salvati nella cartella madre
 ---------------------------------
   aap_stato.json          tutte le scelte (si riprende da dove si era rimasti)
@@ -87,9 +102,9 @@ semplicemente aprendo la loro cartella.
 
 Autore e firma
 --------------
-  Il titolo della finestra riporta «AutoAstroPipe (AAP) 2.0 — © 2026 Edoardo Battistel».
+  Il titolo della finestra riporta «AutoAstroPipe (AAP) 2.1 — © 2026 Edoardo Battistel».
   I FITS salvati hanno nell'intestazione AUTHOR = Edoardo Battistel e
-  CREATOR = AutoAstroPipe 2.0. Con "Firma © sulle immagini salvate" (menu
+  CREATOR = AutoAstroPipe 2.1. Con "Firma © sulle immagini salvate" (menu
   Opzioni, attiva di base) le immagini hanno la scritta «© Edoardo Battistel».
 
 Preferenze: ~/.autoastropipe.json      Errori dell'eseguibile: ~/.autoastropipe.log

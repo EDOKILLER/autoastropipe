@@ -13,7 +13,7 @@ Tutte le operazioni di calcolo, senza interfaccia grafica:
   - analisi scientifiche e oggetti con nome nel campo (SIMBAD)
   - stato della pipeline (JSON) e file di log
 
-© 2026 Edoardo Battistel - AutoAstroPipe versione 2.0
+© 2026 Edoardo Battistel - AutoAstroPipe versione 2.1
 """
 
 import colorsys
@@ -38,7 +38,7 @@ from scipy import ndimage as ndi
 NOME_PROGRAMMA = "AutoAstroPipe"
 SIGLA = "AAP"
 AUTORE = "Edoardo Battistel"
-VERSIONE = "2.0"
+VERSIONE = "2.1"
 ANNO = "2026"
 COPYRIGHT = f"© {ANNO} {AUTORE}"
 FIRMA = f"© {AUTORE}"
@@ -150,6 +150,7 @@ ANALISI = {
     "istogramma": "Istogramma delle intensità",
     "profilo": "Profilo radiale dal centro",
     "oggetti": "Oggetti con nome (NGC, IC, M...) + CSV",
+    "raggi_x": "Raggi X: conteggi, flusso e profilo (Chandra, XMM...) + CSV",
 }
 
 
@@ -249,6 +250,58 @@ LUNGHEZZE_NOTE_UM = {
 }
 
 
+TELESCOPI_X = ("CHANDRA", "XMM", "NEWTON", "ROSAT", "EROSITA", "SRG", "NUSTAR", "SUZAKU", "EINSTEIN")
+STRUMENTI_X = ("ACIS", "HRC", "EPN", "EMOS1", "EMOS2", "EPIC", "XRT", "PSPC", "HRI", "FPMA", "FPMB", "XIS")
+
+
+def e_conteggi_x(*headers):
+    """Vero per le immagini a raggi X fatte di conteggi di fotoni (Chandra, XMM...):
+    lì lo 0 è un dato valido (nessun fotone), non un pixel senza dati."""
+    h = _norm_hdr(*headers)
+    tel = str(h.get("TELESCOP", "")).upper()
+    strum = str(h.get("INSTRUME", "")).upper()
+    if any(t in tel for t in TELESCOPI_X) or (strum in STRUMENTI_X and "UVOT" not in strum):
+        return True
+    unita = str(h.get("BUNIT", "")).lower()
+    try:
+        intero = int(h.get("BITPIX", -32)) > 0
+    except (TypeError, ValueError):
+        intero = False
+    return intero and ("count" in unita or "cts" in unita)
+
+
+def impronta_conteggi(dati, max_lato=256):
+    """Zona del rivelatore in un'immagine a conteggi: si riducono i conteggi a
+    blocchi (somma), si uniscono i pixel con almeno un fotone e si riempiono i
+    buchi. Fuori dall'impronta non ci sono dati. Restituisce (maschera, fattore)."""
+    ny, nx = dati.shape
+    f = max(1, math.ceil(max(ny, nx) / max_lato))
+    nyb, nxb = math.ceil(ny / f), math.ceil(nx / f)
+    somma = np.zeros((nyb, nxb), dtype=np.float64)
+    for jb in range(nyb):
+        s = np.nan_to_num(np.array(dati[jb * f:(jb + 1) * f, :], dtype=np.float64))
+        if s.shape[1] < nxb * f:
+            s = np.pad(s, ((0, 0), (0, nxb * f - s.shape[1])))
+        somma[jb] = s.reshape(s.shape[0], nxb, f).sum(axis=(0, 2))
+    m = somma > 0
+    m = ndi.binary_closing(m, structure=np.ones((3, 3)), iterations=4, border_value=0)
+    m = ndi.binary_fill_holes(m)
+    lab, n = ndi.label(m)
+    if n > 1:
+        aree = ndi.sum(m, lab, range(1, n + 1))
+        m = np.isin(lab, 1 + np.where(aree >= 0.02 * aree.max())[0])
+    if not m.any():
+        m[:] = True
+    return m, f
+
+
+def maschera_su_griglia(maschera, f_maschera, y0, y1, x0, x1, passo=1):
+    """La maschera (ridotta di f_maschera) letta sui pixel [y0:y1:passo, x0:x1:passo]."""
+    yy = np.clip((np.arange(y0, y1, passo) + passo / 2) // f_maschera, 0, maschera.shape[0] - 1).astype(int)
+    xx = np.clip((np.arange(x0, x1, passo) + passo / 2) // f_maschera, 0, maschera.shape[1] - 1).astype(int)
+    return maschera[np.ix_(yy, xx)]
+
+
 def _norm_hdr(*headers):
     """Unisce più header in un dizionario (il primo ha la precedenza)."""
     d = {}
@@ -307,6 +360,8 @@ def rileva_filtro(hdr_p, hdr_s, nome_file=""):
         base = "f" + m.group(1)
     else:
         base = re.sub(r"[^a-z0-9]+", "_", cand.lower()).strip("_") or "filtro"
+    if "CHANDRA" in tel and str(h.get("CONTENT", "")).upper().startswith("LORES"):
+        base += "_intero"               # tutto il campo a bassa risoluzione (doppione ridotto)
     return cand, base
 
 
@@ -392,6 +447,13 @@ class ImmagineFITS:
         h = _norm_hdr(self.hdr_p, self.hdr_s)
         self.telescopio = str(h.get("TELESCOP", "")).strip()
         self.strumento = str(h.get("INSTRUME", "")).strip()
+        self.conteggi = e_conteggi_x(self.hdr_p, self.hdr_s)       # raggi X: lo 0 è un dato
+        self.campo_ridotto = "CHANDRA" in self.telescopio.upper() and str(h.get("CONTENT", "")).upper().startswith("LORES")
+        try:
+            self.esposizione = float(h.get("EXPOSURE") or h.get("LIVETIME") or h.get("ONTIME") or h.get("EXPTIME") or 0)
+        except (TypeError, ValueError):
+            self.esposizione = 0.0
+        self._impronta = None
         self._hdul = None
         self._dati = None
         try:
@@ -420,12 +482,33 @@ class ImmagineFITS:
                 pass
             self._hdul = None
 
+    def impronta(self):
+        """(maschera, fattore) della zona con dati, per le immagini a conteggi."""
+        if self._impronta is None:
+            self._impronta = impronta_conteggi(self.dati)
+        return self._impronta
+
     def blocco(self, y0, y1, x0, x1):
-        """Copia float32 di un blocco, con gli zeri esatti trasformati in NaN
-        (nei FITS dei telescopi lo 0 indica quasi sempre 'nessun dato')."""
+        """Copia float32 di un blocco. Nei FITS ottici/infrarossi gli zeri esatti
+        diventano NaN (lo 0 indica 'nessun dato'); nelle immagini a raggi X lo 0
+        resta (nessun fotone) e diventano NaN solo i pixel fuori dal rivelatore."""
         b = np.array(self.dati[y0:y1, x0:x1], dtype=DTYPE)
-        b[b == 0] = np.nan
+        if self.conteggi:
+            m, f = self.impronta()
+            b[~maschera_su_griglia(m, f, y0, y1, x0, x1)] = np.nan
+        else:
+            b[b == 0] = np.nan
         return b
+
+    def ridotta_valida(self, fattore):
+        """Media a blocchi con i pixel senza dati a NaN (rispettando i raggi X)."""
+        if not self.conteggi:
+            return immagine_ridotta(self.dati, fattore)
+        r = immagine_ridotta(self.dati, fattore, zeri_nan=False)
+        m, f = self.impronta()
+        ny, nx = self.shape
+        r[~maschera_su_griglia(m, f, 0, r.shape[0] * fattore, 0, r.shape[1] * fattore, fattore)] = np.nan
+        return r
 
     def centro_pixel(self, ra=None, dec=None):
         ny, nx = self.shape
@@ -448,18 +531,28 @@ class ImmagineFITS:
         return self.blocco(y0, y0 + lato, x0, x0 + lato), (y0, x0)
 
 
-def campione(arr, n=1_500_000):
-    """Campione regolare dei pixel finiti e diversi da zero di un array grande."""
+def campione(arr, n=1_500_000, zeri=False):
+    """Campione regolare dei pixel finiti di un array grande; gli zeri esatti
+    sono esclusi se zeri=False (dati grezzi, dove lo 0 vuol dire 'senza dati')."""
     ny, nx = arr.shape
     p = max(1, int(math.sqrt(ny * nx / n)))
     v = np.asarray(arr[::p, ::p], dtype=np.float64).ravel()
-    return v[np.isfinite(v) & (v != 0)]
+    return v[np.isfinite(v) & ((v != 0) | zeri)]
 
 
-def stima_rumore(arr):
+def stima_rumore_img(img):
+    """Livello del fondo e rumore di un file; per i raggi X solo dentro il rivelatore."""
+    if img.conteggi:
+        ny, nx = img.shape
+        p = max(1, int(math.sqrt(ny * nx / 4_000_000)))
+        return stima_rumore(img.blocco(0, ny, 0, nx)[::p, ::p], zeri=True)
+    return stima_rumore(img.dati)
+
+
+def stima_rumore(arr, zeri=False):
     """(livello del fondo, rumore). Il livello è la mediana sigma-clipped; il
     rumore è misurato da pixel a pixel, così nebulose e gradienti non lo gonfiano."""
-    v = campione(arr)
+    v = campione(arr, zeri=zeri)
     if v.size < 10:
         return 0.0, 1.0
     _, med, std = sigma_clipped_stats(v, sigma=3.0, maxiters=5)
@@ -628,7 +721,7 @@ def trova_zone_rovinate(img, max_zone=2000):
     """Zone senza dati (NaN o 0) all'INTERNO dell'impronta dell'immagine
     (i bordi esterni non contano). Restituisce riquadri [y0, y1, x0, x1]."""
     f = fattore_ridotta(img.shape)
-    rid = immagine_ridotta(img.dati, f)
+    rid = img.ridotta_valida(f)
     validi = np.isfinite(rid)
     impronta = ndi.binary_fill_holes(validi)
     buchi = impronta & ~validi
@@ -832,7 +925,7 @@ def fondo_regione(mappa_rid, fattore, y0, y1, x0, x1):
 # STRETCHING (sempre con ZScaleInterval)
 # =============================================================================
 def limiti_zscale(arr):
-    v = campione(arr)
+    v = campione(arr, zeri=True)
     if v.size < 10:
         return 0.0, 1.0
     try:
@@ -898,7 +991,7 @@ def applica_stretch(arr, algo, valore, limiti=None):
 def maschera_segnale(arr):
     """Pixel con segnale (> 3σ sopra il fondo), calcolati UNA volta sull'immagine
     di riferimento: così l'SNR delle anteprime si confronta sugli stessi pixel."""
-    v = campione(arr, 1_000_000)
+    v = campione(arr, 1_000_000, zeri=True)
     if v.size < 10:
         return None
     _, med, std = sigma_clipped_stats(v, sigma=3.0, maxiters=5)
@@ -931,7 +1024,7 @@ def rumore_pixel(arr, escludi=None, max_righe=600):
 def snr_medio(arr, metodo="segnale", maschera=None):
     """'globale': media / deviazione standard di tutti i pixel.
     'segnale': (luminosità media dei pixel con segnale − fondo) / rumore da pixel a pixel."""
-    v = campione(arr, 1_000_000)
+    v = campione(arr, 1_000_000, zeri=True)
     if v.size < 10:
         return float("nan")
     if metodo == "globale":
@@ -955,7 +1048,7 @@ def snr_medio(arr, metodo="segnale", maschera=None):
 # =============================================================================
 def chiave_scelte(img, s):
     st = img.percorso.stat()
-    testo = json.dumps({"f": str(img.percorso), "t": st.st_mtime, "n": st.st_size,
+    testo = json.dumps({"f": str(img.percorso), "t": st.st_mtime, "n": st.st_size, "x": bool(img.conteggi),
                         "nr": s.get("nr"), "bg": s.get("bg") if s.get("usa_bg", True) else None,
                         "st": s.get("stretch"), "rp": s.get("riparazione")}, sort_keys=True, default=str)
     return hashlib.md5(testo.encode()).hexdigest()[:12]
@@ -983,7 +1076,7 @@ class Pipeline:
             if p.exists():
                 r = np.load(p)
             else:
-                r = immagine_ridotta(img.dati, f)
+                r = img.ridotta_valida(f)
                 np.save(p, r)
             self._ridotte[k] = (r, f)
         return self._ridotte[k]
@@ -1078,7 +1171,7 @@ class Pipeline:
         uscita = np.lib.format.open_memmap(p_st, mode="w+", dtype=DTYPE, shape=(ny, nx))
         camp = None
         if st["algo"] == "histeq":
-            c = (campione(lav, 400_000) - limiti[0]) / (limiti[1] - limiti[0])
+            c = (campione(lav, 400_000, zeri=True) - limiti[0]) / (limiti[1] - limiti[0])
             camp = np.clip(c, 0, 1)
         stretch = crea_stretch(st["algo"], st.get("valore"), camp)
         for y in range(0, ny, 1024):
@@ -1925,12 +2018,95 @@ def analisi_oggetti(d, w, max_nomi=12, oggetti=None, log=None):
     return fig, righe
 
 
+def analisi_raggi_x(immagini, log=None):
+    """Analisi dei file a raggi X (conteggi di fotoni), sui dati originali:
+    mappa del flusso (fotoni al secondo per secondo d'arco quadrato, levigata),
+    profilo di brillanza superficiale attorno al punto più brillante e una
+    tabella con conteggi, esposizione e flussi di ogni file."""
+    if not immagini:
+        raise ValueError("nessun file a raggi X (Chandra, XMM...) tra quelli inclusi")
+    righe = []
+    for img in immagini:
+        ny, nx = img.shape
+        d = img.blocco(0, ny, 0, nx)
+        dentro = np.isfinite(d)
+        scala = scala_pixel_deg(img.wcs) * 3600 if img.wcs is not None else float("nan")
+        tot = float(np.nansum(d))
+        area = float(dentro.sum()) * scala ** 2 / 3600 if math.isfinite(scala) else float("nan")
+        esp = img.esposizione
+        liscia = ndi.gaussian_filter(np.nan_to_num(d), 2.0)
+        yp, xp = np.unravel_index(int(np.argmax(np.where(dentro, liscia, -1))), d.shape)
+        fondo = float(np.median(liscia[dentro])) if dentro.any() else 0.0
+        picco = img.wcs.pixel_to_world(xp, yp) if img.wcs is not None else None
+        righe.append({"file": img.percorso.name, "telescopio": img.telescopio, "strumento": img.strumento,
+                      "banda": img.filtro, "energia_keV": descrivi_lunghezza(img.lambda_um).replace(" keV", ""),
+                      "esposizione_s": f"{esp:.1f}", "conteggi_totali": f"{tot:.0f}",
+                      "conteggi_al_secondo": f"{tot / esp:.4g}" if esp > 0 else "",
+                      "area_campo_arcmin2": f"{area:.2f}" if math.isfinite(area) else "",
+                      "scala_arcsec_pixel": f"{scala:.3f}" if math.isfinite(scala) else "",
+                      "picco_ra_deg": f"{picco.ra.deg:.6f}" if picco is not None else "",
+                      "picco_dec_deg": f"{picco.dec.deg:.6f}" if picco is not None else "",
+                      "fondo_conteggi_pixel": f"{fondo:.4g}"})
+        if log:
+            log(f"  {img.percorso.name}: {tot:.0f} fotoni in {esp:.0f} s")
+    # figura sul file più dettagliato
+    img = min(immagini, key=lambda i: scala_pixel_deg(i.wcs) if i.wcs is not None else 1e9)
+    ny, nx = img.shape
+    d = img.blocco(0, ny, 0, nx)
+    dentro = np.isfinite(d)
+    scala = scala_pixel_deg(img.wcs) * 3600
+    esp = img.esposizione if img.esposizione > 0 else 1.0
+    flusso = ndi.gaussian_filter(np.nan_to_num(d), 2.0) / esp / scala ** 2      # fotoni / s / arcsec²
+    flusso[~dentro] = np.nan
+    from matplotlib.colors import LogNorm
+    fig = _fig((15, 7.5))
+    ax = fig.add_subplot(1, 2, 1, projection=img.wcs)
+    pos = flusso[np.isfinite(flusso) & (flusso > 0)]
+    vmin = float(np.percentile(pos, 5)) if pos.size else 1e-6
+    vmax = float(np.percentile(pos, 99.9)) if pos.size else 1.0
+    im = ax.imshow(np.where(np.isfinite(flusso) & (flusso > 0), flusso, vmin), origin="lower", cmap="magma",
+                   norm=LogNorm(vmin=vmin, vmax=max(vmax, vmin * 10)), interpolation="nearest")
+    ax.coords[0].set_axislabel("Ascensione retta (J2000)")
+    ax.coords[1].set_axislabel("Declinazione (J2000)")
+    ax.coords[0].set_major_formatter("hh:mm:ss")
+    ax.coords[1].set_major_formatter("dd:mm:ss")
+    ax.set_title(f"Raggi X — {img.telescopio} {img.strumento} {img.filtro}\n"
+                 f"flusso levigato (σ = 2 pixel), esposizione {img.esposizione:.0f} s")
+    cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+    cb.set_label("fotoni / s / arcsec²")
+    liscia = ndi.gaussian_filter(np.nan_to_num(d), 2.0)
+    yp, xp = np.unravel_index(int(np.argmax(np.where(dentro, liscia, -1))), d.shape)
+    ax.plot([xp], [yp], marker="+", color="cyan", markersize=14, mew=1.5)
+    Y, X = np.indices(d.shape)
+    r = np.hypot(X - xp, Y - yp) * scala
+    rmax = float(np.nanmax(np.where(dentro, r, np.nan)))
+    bordi = np.linspace(0, rmax, 60)
+    raggi, brill, err = [], [], []
+    for a, b in zip(bordi[:-1], bordi[1:]):
+        sel = dentro & (r >= a) & (r < b)
+        n = int(sel.sum())
+        if n < 5:
+            continue
+        c = float(np.nansum(d[sel]))
+        raggi.append((a + b) / 2)
+        brill.append(c / esp / (n * scala ** 2))
+        err.append(math.sqrt(max(c, 1)) / esp / (n * scala ** 2))       # errore di Poisson
+    ax2 = fig.add_subplot(1, 2, 2)
+    ax2.errorbar(raggi, brill, yerr=err, fmt="o", ms=3, color="#c03030", ecolor="#e09090", capsize=0)
+    ax2.set_yscale("log")
+    ax2.set_xlabel("Distanza dal punto più brillante (″)")
+    ax2.set_ylabel("Brillanza superficiale (fotoni / s / arcsec²)")
+    ax2.set_title("Profilo di brillanza superficiale (errori di Poisson)")
+    ax2.grid(True, which="both", alpha=0.3)
+    return fig, righe
+
+
 FUNZIONI_ANALISI = {"griglia": analisi_griglia, "snr": analisi_snr, "gradiente": analisi_gradiente,
                     "strutture": analisi_strutture, "isofote": analisi_isofote,
                     "sorgenti": analisi_sorgenti, "istogramma": analisi_istogramma,
                     "profilo": analisi_profilo, "oggetti": analisi_oggetti}
 CSV_ANALISI = {"sorgenti": "analisi_sorgenti.csv", "profilo": "analisi_profilo_radiale.csv",
-               "oggetti": "oggetti_nel_campo.csv"}
+               "oggetti": "oggetti_nel_campo.csv", "raggi_x": "analisi_raggi_x.csv"}
 
 
 def scrivi_csv(percorso, righe):
