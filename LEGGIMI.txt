@@ -1,4 +1,4 @@
-AUTOASTROPIPE (AAP) 2.2 - dall'immagine FITS grezza all'analisi scientifica
+AUTOASTROPIPE (AAP) 2.3 - dall'immagine FITS grezza all'analisi scientifica
 ==========================================================================
 © 2026 Edoardo Battistel          (fino alla versione 1.4 si chiamava "Pipeline FITS")
 
@@ -10,6 +10,8 @@ File di questa cartella
   autoastropipe.py             il programma (finestra)
   motore_aap.py                i calcoli (deve stare accanto ad autoastropipe.py)
   roman_asdf.py                lettura dei file .asdf del telescopio Roman (accanto agli altri due)
+  rifinitura.py                rifinitura a colori (sezione 7)
+  autoastropipe.png / .ico     icona del programma (Ubuntu / Windows)
   openngc_compatto.csv         catalogo NGC/IC/Messier per gli oggetti con nome senza Internet
   OpenNGC_licenza_CC-BY-SA-4.0.txt  licenza del catalogo (OpenNGC di Mattia Verga,
                                https://github.com/mattiaverga/OpenNGC)
@@ -19,7 +21,7 @@ File di questa cartella
 
 Creare l'eseguibile (una volta per sistema)
 -------------------------------------------
-UBUNTU:   cd ~/Claude/Astropy/programma_autoastropipe/versione_2.2
+UBUNTU:   cd ~/Claude/Astropy/programma_autoastropipe/versione_2.3
           bash crea_eseguibile_ubuntu.sh
 WINDOWS:  installa Python da python.org ("Add python.exe to PATH"),
           poi doppio clic su crea_eseguibile_windows.bat
@@ -90,6 +92,45 @@ Immagini a raggi X (Chandra, XMM-Newton...)  — novità della 2.1
   flusso e profilo" lavora sui fotoni originali (fotoni al secondo, mappa del
   flusso, profilo di brillanza con errori di Poisson) e scrive analisi_raggi_x.csv.
 
+Rifinitura a colori (sezione 7)  — novità della 2.3
+-------------------------------
+  Dopo l'RGB (sezione 6) la sezione 7 rende l'immagine simile a quelle
+  pubblicate dalla NASA e dall'ESA, che gli specialisti dello STScI rifiniscono
+  a mano in PixInsight e Photoshop. Qui gli stessi passaggi sono automatici e
+  regolabili con le barre, con l'anteprima che cambia subito:
+    - Colori fedeli (Lupton et al. 2004, consigliato): i filtri restano lineari
+      (in unità di rumore) e vengono tirati tutti insieme con lo stretching
+      asinh: stelle e galassie non sbiadiscono verso il bianco. La prima volta
+      i filtri vengono rielaborati in forma lineare (richiede qualche minuto).
+      In alternativa "Classico" usa le immagini tirate filtro per filtro.
+    - Fondo cielo neutro: toglie lo sfondo bluastro o verdognolo (il fondo di
+      ogni canale viene portato allo stesso grigio scuro) e bilancia il bianco.
+    - Rumore a colori e di luminosità: toglie la grana colorata del fondo.
+    - Mezzitoni, contrasto, saturazione, contrasto locale, nitidezza.
+    - Riduzione delle stelle e riparazione dei centri neri delle stelle sature.
+  "Anteprima al 100%" mostra un riquadro alla risoluzione vera, per giudicare
+  grana e stelle; con l'anteprima intera un clic sceglie la zona.
+  Salva stack_rgb_rifinito.fits (con WCS) e l'immagine, a piena risoluzione.
+  Le analisi scientifiche sono diventate la sezione 8.
+
+Oggetti con nome (analisi della sezione 8)  — migliorata nella 2.3
+------------------------------------------
+  Ordine delle fonti: 1) SIMBAD (server di Strasburgo, poi copia di Harvard,
+  con due forme della domanda); 2) se non risponde, NED (NASA/IPAC
+  Extragalactic Database) unito al catalogo NGC/IC/Messier incluso;
+  3) senza Internet, solo il catalogo incluso. Con NED sull'immagine le
+  galassie lontane sono etichettate con il redshift (z) e il CSV
+  oggetti_nel_campo.csv ha la colonna redshift_z. Nei campi profondi (XDF,
+  HUDF, CANDELS) non ci sono oggetti NGC/IC: è normale.
+  La diagnostica (--diagnostica) prova SIMBAD e NED e scrive i messaggi
+  esatti dei server in diagnostica.txt.
+
+Icona
+-----
+  Lo script di installazione mette l'icona di AutoAstroPipe (galassia a
+  spirale con la sigla AAP) nel menu delle applicazioni e sulla Scrivania.
+  La prima volta: tasto destro sull'icona della Scrivania -> "Consenti avvio".
+
 Telescopio spaziale Roman (file .asdf)  — novità della 2.2
 ---------------------------------------
   Il Nancy Grace Roman Space Telescope non usa i FITS ma il formato ASDF.
@@ -130,9 +171,9 @@ semplicemente aprendo la loro cartella.
 
 Autore e firma
 --------------
-  Il titolo della finestra riporta «AutoAstroPipe (AAP) 2.2 — © 2026 Edoardo Battistel».
+  Il titolo della finestra riporta «AutoAstroPipe (AAP) 2.3 — © 2026 Edoardo Battistel».
   I FITS salvati hanno nell'intestazione AUTHOR = Edoardo Battistel e
-  CREATOR = AutoAstroPipe 2.2. Con "Firma © sulle immagini salvate" (menu
+  CREATOR = AutoAstroPipe 2.3. Con "Firma © sulle immagini salvate" (menu
   Opzioni, attiva di base) le immagini hanno la scritta «© Edoardo Battistel».
 
 Preferenze: ~/.autoastropipe.json      Errori dell'eseguibile: ~/.autoastropipe.log

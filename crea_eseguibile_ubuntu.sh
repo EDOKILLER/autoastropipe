@@ -10,10 +10,9 @@
 set -e
 cd "$(dirname "$(readlink -f "$0")")"
 
-if [ ! -f autoastropipe.py ] || [ ! -f motore_aap.py ] || [ ! -f roman_asdf.py ] || [ ! -f openngc_compatto.csv ]; then
-    echo "ERRORE: autoastropipe.py, motore_aap.py, roman_asdf.py e openngc_compatto.csv devono essere in questa cartella ($(pwd))."
-    exit 1
-fi
+for f in autoastropipe.py motore_aap.py roman_asdf.py rifinitura.py openngc_compatto.csv autoastropipe.png; do
+    [ -f "$f" ] || { echo "ERRORE: manca $f in questa cartella ($(pwd))."; exit 1; }
+done
 
 echo "=== 1/4  Strumenti di sistema (chiede la password) ==="
 sudo apt update
@@ -81,6 +80,8 @@ pyinstaller --noconfirm --clean --onefile --windowed \
     --copy-metadata lz4 \
     --hidden-import roman_asdf \
     --add-data "openngc_compatto.csv:." \
+    --add-data "autoastropipe.png:." \
+    --hidden-import rifinitura \
     --hidden-import matplotlib.backends.backend_tkagg \
     --hidden-import PIL._tkinter_finder \
     autoastropipe.py
@@ -103,7 +104,9 @@ grep -E "^\[(ok|ERRORE)\]" diagnostica.txt || true
 
 echo "=== 4/4  Installazione nella home e icona nel menu ==="
 DEST="$HOME/.local/bin"
-mkdir -p "$DEST" "$HOME/.local/share/applications"
+mkdir -p "$DEST" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/512x512/apps"
+cp autoastropipe.png "$HOME/.local/share/icons/hicolor/512x512/apps/autoastropipe.png"
+gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 cp dist/AutoAstroPipe "$DEST/AutoAstroPipe"
 chmod +x "$DEST/AutoAstroPipe"
 
@@ -115,9 +118,10 @@ cat > "$HOME/.local/share/applications/autoastropipe.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=AutoAstroPipe (AAP)
-Comment=AutoAstroPipe - FITS: rumore, fondo, stretching, stack B/N e RGB, analisi
+Comment=AutoAstroPipe - FITS e Roman: rumore, fondo, stretching, stack B/N e RGB, rifinitura, analisi
 Exec=$DEST/AutoAstroPipe
-Icon=applications-science
+Icon=$HOME/.local/share/icons/hicolor/512x512/apps/autoastropipe.png
+StartupWMClass=AutoAstroPipe
 Terminal=false
 Categories=Science;Astronomy;Education;
 EOF

@@ -14,7 +14,7 @@ Tutte le operazioni di calcolo, senza interfaccia grafica:
   - stato della pipeline (JSON) e file di log
   - file .asdf del Roman Space Telescope, convertiti in FITS (modulo roman_asdf)
 
-© 2026 Edoardo Battistel - AutoAstroPipe versione 2.2
+© 2026 Edoardo Battistel - AutoAstroPipe versione 2.3
 """
 
 import colorsys
@@ -39,7 +39,7 @@ from scipy import ndimage as ndi
 NOME_PROGRAMMA = "AutoAstroPipe"
 SIGLA = "AAP"
 AUTORE = "Edoardo Battistel"
-VERSIONE = "2.2"
+VERSIONE = "2.3"
 ANNO = "2026"
 COPYRIGHT = f"© {ANNO} {AUTORE}"
 FIRMA = f"© {AUTORE}"
@@ -578,6 +578,21 @@ def stima_rumore_img(img):
         p = max(1, int(math.sqrt(ny * nx / 4_000_000)))
         return stima_rumore(img.blocco(0, ny, 0, nx)[::p, ::p], zeri=True)
     return stima_rumore(img.dati)
+
+
+def livello_cielo(arr, max_lato=600):
+    """Livello del fondo cielo misurato solo nelle zone più scure (30% più
+    scuro dell'immagine ridotta e sfocata): galassie e nebulose estese, che
+    alzano la mediana di tutta l'immagine, non lo falsano."""
+    f = fattore_ridotta(arr.shape, max_lato)
+    r = immagine_ridotta(arr, f, zeri_nan=False) if f > 1 else np.array(arr, dtype=DTYPE)
+    ok = np.isfinite(r)
+    if ok.sum() < 50:
+        return float(np.nanmedian(r)) if ok.any() else 0.0
+    pieno = np.where(ok, r, np.median(r[ok]))
+    liscio = ndi.gaussian_filter(pieno, 3)
+    scuri = ok & (liscio <= np.percentile(liscio[ok], 30))
+    return float(np.median(r[scuri]))
 
 
 def stima_rumore(arr, zeri=False):
@@ -1259,8 +1274,29 @@ class Pipeline:
                 lav[y:y1] = np.asarray(lav[y:y1]) - fondo_regione(mappa, f, y, y1, 0, nx)
                 if progresso:
                     progresso("fondo", y1, ny)
-        limiti = limiti_zscale(lav)
         st = scelte.get("stretch") or {"algo": "asinh", "valore": 0.1}
+        if st.get("algo") == "nessuno":
+            # dati LINEARI per la rifinitura con i colori fedeli (Lupton): fondo a 0 e
+            # unità di rumore (σ), così ogni filtro ha lo stesso rumore di fondo
+            _, sig2 = stima_rumore(lav)
+            sig2 = sig2 if sig2 > 0 else 1.0
+            med2 = livello_cielo(lav)
+            log(f"{img.percorso.name}: dati lineari in unità di rumore (fondo {med2:.4g}, σ {sig2:.4g})")
+            uscita = np.lib.format.open_memmap(p_st, mode="w+", dtype=DTYPE, shape=(ny, nx))
+            for y in range(0, ny, 1024):
+                y1 = min(y + 1024, ny)
+                uscita[y:y1] = ((np.asarray(lav[y:y1], dtype=DTYPE) - med2) / sig2).astype(DTYPE)
+                if progresso:
+                    progresso("dati lineari", y1, ny)
+            uscita.flush()
+            del uscita
+            p_info.write_text(json.dumps({"limiti": [med2, sig2], "scelte": scelte}, default=str))
+            self.mem.libera(lav)
+            del lav
+            self.mem.pulisci_temporanei()
+            restituisci_ram()
+            return np.load(p_st, mmap_mode="r"), [med2, sig2]
+        limiti = limiti_zscale(lav)
         log(f"{img.percorso.name}: stretching {descrivi_stretch(st['algo'], st['valore'])}")
         uscita = np.lib.format.open_memmap(p_st, mode="w+", dtype=DTYPE, shape=(ny, nx))
         camp = None
@@ -1899,39 +1935,197 @@ def _con_timeout(funzione, timeout):
     return avvolta
 
 
-def oggetti_simbad(w, shape, timeout=60):
-    """Oggetti SIMBAD nel campo. Restituisce una lista di dizionari ordinata per
-    numero di riferimenti bibliografici (= quanto è famoso l'oggetto)."""
-    import pyvo
+URL_NED_TAP = "https://ned.ipac.caltech.edu/tap"
+SIMBAD_USATO = ""
+NED_COLONNE = []
+TIPI_NED = {"G": "galassia", "GPair": "coppia di galassie", "GTrpl": "tripletta di galassie", "GGroup": "gruppo di galassie",
+            "GClstr": "ammasso di galassie", "QSO": "quasar", "QGroup": "gruppo di quasar", "G_Lens": "lente gravitazionale",
+            "AbLS": "sistema di assorbimento", "EmLS": "sorgente a righe di emissione", "*": "stella", "**": "stella doppia",
+            "*Cl": "ammasso stellare", "HII": "regione HII", "PN": "nebulosa planetaria", "SNR": "resto di supernova",
+            "SN": "supernova", "Neb": "nebulosa", "RfN": "nebulosa a riflessione", "EmObj": "oggetto a emissione",
+            "RadioS": "sorgente radio", "IrS": "sorgente infrarossa", "UvS": "sorgente ultravioletta",
+            "VisS": "sorgente visibile", "XrayS": "sorgente X", "GammaS": "sorgente gamma", "MCld": "nube molecolare",
+            "DNe": "nebulosa oscura", "Other": "altro", "Nova": "nova", "WD*": "nana bianca", "C*": "stella al carbonio"}
+
+
+def _campo(w, shape):
+    """Centro (ra, dec) e raggio (gradi) del cerchio che contiene tutto il campo."""
+    from astropy.coordinates import SkyCoord
+    import astropy.units as u
     ny, nx = shape
     ang = w.calc_footprint(axes=(nx, ny))
     centro = w.pixel_to_world((nx - 1) / 2, (ny - 1) / 2)
-    from astropy.coordinates import SkyCoord
-    import astropy.units as u
     raggio = max(SkyCoord(ang[:, 0] * u.deg, ang[:, 1] * u.deg).separation(centro).deg) * 1.02
-    ra0, de0 = centro.ra.deg, centro.dec.deg
+    return centro.ra.deg, centro.dec.deg, raggio
+
+
+def _tap_righe(url, query, sessione, maxrec=3000):
+    """Esegue una domanda ADQL su un servizio TAP: prima con pyvo, poi con una
+    semplice richiesta GET in formato CSV (alcuni server accettano solo quella).
+    Restituisce una lista di dizionari; in caso di errore il messaggio del server."""
+    errori = []
+    try:
+        import pyvo
+        tab = pyvo.dal.TAPService(url, session=sessione).run_sync(query, maxrec=maxrec).to_table()
+        return [{k: r[k] for k in tab.colnames} for r in tab]
+    except Exception as e:
+        errori.append(f"pyvo {type(e).__name__}: {' '.join(str(e).split())[:160]}")
+    try:
+        risp = sessione.get(url.rstrip("/") + "/sync", params={"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv",
+                                                                "MAXREC": str(maxrec), "QUERY": query})
+        testo = risp.text
+        if risp.status_code != 200 or "QUERY_STATUS" in testo[:2000] or "<VOTABLE" in testo[:500].upper():
+            raise RuntimeError(f"HTTP {risp.status_code}: {' '.join(testo.split())[:200]}")
+        righe = list(csv.DictReader(testo.splitlines()))
+        return [{k.strip().strip('"'): (v.strip() if isinstance(v, str) else v) for k, v in r.items() if k} for r in righe]
+    except Exception as e:
+        errori.append(f"GET {type(e).__name__}: {' '.join(str(e).split())[:200]}")
+    raise ConnectionError(" | ".join(errori))
+
+
+def _vuoto(v):
+    if v is None:
+        return True
+    try:
+        if np.ma.is_masked(v):
+            return True
+    except Exception:
+        pass
+    s = str(v).strip()
+    return s in ("", "--", "nan", "None", "null")
+
+
+def oggetti_ned(w, shape, timeout=60):
+    """Oggetti NED nel campo (galassie, quasar, ammassi... con redshift), ordinati
+    per numero di riferimenti incrociati (= quanto sono studiati). NED è l'archivio
+    NASA degli oggetti extragalattici: ideale per i campi profondi."""
+    import requests
+    ny, nx = shape
+    ra0, de0, raggio = _campo(w, shape)
+    # tutte le colonne, senza ordinamento: i nomi delle colonne di NED sono cambiati
+    # nel tempo (pretype, type, ...), quindi si scelgono dopo, tra quelle presenti
+    q = ("SELECT TOP 3000 * FROM objdir "
+         f"WHERE CONTAINS(POINT('J2000', ra, dec), CIRCLE('J2000', {ra0:.6f}, {de0:.6f}, {raggio:.5f})) = 1")
+    sessione = requests.Session()
+    sessione.headers["User-Agent"] = f"{NOME_PROGRAMMA}/{VERSIONE} (Python)"
+    sessione.request = _con_timeout(sessione.request, timeout)
+    try:
+        righe = _tap_righe(URL_NED_TAP, q, sessione)
+    except ConnectionError as e:
+        raise ConnectionError(f"NED non raggiungibile ({e})")
+    def colonna(riga, *nomi):
+        chiavi = {k.lower(): k for k in riga}
+        for n in nomi:
+            if n in chiavi:
+                return chiavi[n]
+        return None
+
+    global NED_COLONNE
+    NED_COLONNE = list(righe[0].keys()) if righe else []
+    oggetti = []
+    for r in righe:
+        c_ra, c_de = colonna(r, "ra", "ra_deg", "raj2000"), colonna(r, "dec", "dec_deg", "dej2000")
+        c_nome = colonna(r, "prefname", "objname", "name", "main_id")
+        c_tipo = colonna(r, "prefphytype", "pretype", "type", "objtype", "obj_type", "otype")
+        c_z = colonna(r, "z", "redshift")
+        c_ref = colonna(r, "n_crosref", "n_refs", "nrefs", "n_ref", "refs")
+        try:
+            ra, de = float(r[c_ra]), float(r[c_de])
+        except (TypeError, ValueError, KeyError):
+            continue
+        x, y = w.wcs_world2pix([[ra, de]], 0)[0]
+        if not (0 <= x < nx and 0 <= y < ny):
+            continue
+        nome = re.sub(r"\s+", " ", str(r.get(c_nome, "") if c_nome else "").strip()) or f"NED {ra:.5f} {de:+.5f}"
+        tipo_c = str(r.get(c_tipo, "") if c_tipo else "").strip()
+        try:
+            z = None if not c_z or _vuoto(r.get(c_z)) else float(r[c_z])
+        except (TypeError, ValueError):
+            z = None
+        try:
+            nref = int(float(r.get(c_ref) or 0)) if c_ref and not _vuoto(r.get(c_ref)) else 0
+        except (TypeError, ValueError):
+            nref = 0
+        oggetti.append(dict(nome=nome, nome_simbad=nome, altri_nomi="", ra=ra, dec=de, x=float(x), y=float(y),
+                            tipo=TIPI_NED.get(tipo_c, tipo_c), riferimenti=nref,
+                            catalogo=bool(re.match(r"^(M|NGC|IC|UGC|ESO|PGC|MCG|Arp|Abell|ACO|HCG)\b", nome)),
+                            magnitudine=None, fonte="NED", z=z))
+    oggetti.sort(key=lambda o: (not o["catalogo"], -o["riferimenti"]))
+    return oggetti
+
+
+def unisci_oggetti(principali, aggiunti, distanza_arcsec=20, prendi_z=False):
+    """Aggiunge gli oggetti di 'aggiunti' che non sono già (entro la distanza data)
+    tra i 'principali': es. SIMBAD + NED, oppure NED + i Messier/NGC/IC del
+    catalogo incluso. Se un oggetto c'è in entrambe le liste resta quello dei
+    'principali'; con prendi_z=True riceve il redshift dell'altro se non lo ha."""
+    out = [dict(o) for o in principali]
+    if out and aggiunti:
+        ra_p = np.radians([o["ra"] for o in out]); de_p = np.radians([o["dec"] for o in out])
+        ra_a = np.radians([o["ra"] for o in aggiunti]); de_a = np.radians([o["dec"] for o in aggiunti])
+        soglia = math.radians(distanza_arcsec / 3600.0)
+        ordine = np.argsort(de_p)
+        de_ord = de_p[ordine]
+        for j, o in enumerate(aggiunti):
+            # solo i principali in una fascia di declinazione vicina (veloce anche con migliaia di oggetti)
+            i0, i1 = np.searchsorted(de_ord, [de_a[j] - soglia, de_a[j] + soglia])
+            cand = ordine[i0:i1]
+            if cand.size:
+                h = (np.sin((de_p[cand] - de_a[j]) / 2) ** 2
+                     + np.cos(de_a[j]) * np.cos(de_p[cand]) * np.sin((ra_p[cand] - ra_a[j]) / 2) ** 2)
+                sep = 2 * np.arcsin(np.sqrt(np.minimum(1.0, h)))
+                k = int(np.argmin(sep))
+                if sep[k] <= soglia:
+                    p = out[int(cand[k])]
+                    if prendi_z and p.get("z") is None and o.get("z") is not None:
+                        p["z"] = o["z"]
+                        p["fonte"] = p.get("fonte", "SIMBAD") + " (z da NED)"
+                    continue
+            out.append(o)
+    elif aggiunti:
+        out = list(aggiunti)
+    out.sort(key=lambda o: (not o["catalogo"], -o.get("riferimenti", 0)))
+    return out
+
+
+def oggetti_simbad(w, shape, timeout=60):
+    """Oggetti SIMBAD nel campo. Restituisce una lista di dizionari ordinata per
+    numero di riferimenti bibliografici (= quanto è famoso l'oggetto)."""
+    ny, nx = shape
+    ra0, de0, raggio = _campo(w, shape)
     q1 = ("SELECT TOP 3000 b.oid, b.main_id, b.ra, b.dec, b.otype, b.nbref FROM basic AS b "
           f"WHERE CONTAINS(POINT('ICRS', b.ra, b.dec), CIRCLE('ICRS', {ra0:.6f}, {de0:.6f}, {raggio:.5f})) = 1 "
           "AND b.ra IS NOT NULL ORDER BY b.nbref DESC")
     q2 = ("SELECT i.id, b.oid FROM ident AS i JOIN basic AS b ON i.oidref = b.oid "
           f"WHERE CONTAINS(POINT('ICRS', b.ra, b.dec), CIRCLE('ICRS', {ra0:.6f}, {de0:.6f}, {raggio:.5f})) = 1 "
           "AND (i.id LIKE 'M %' OR i.id LIKE 'NGC %' OR i.id LIKE 'IC %' OR i.id LIKE 'NAME %')")
+    # forma semplice (senza alias né ordinamento): alcuni server, come il mirror
+    # di Harvard, rifiutano la forma completa
+    q1b = ("SELECT TOP 3000 oid, main_id, ra, dec, otype, nbref FROM basic "
+           f"WHERE CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', {ra0:.6f}, {de0:.6f}, {raggio:.5f})) = 1")
     import requests
     sessione = requests.Session()
+    sessione.headers["User-Agent"] = f"{NOME_PROGRAMMA}/{VERSIONE} (Python)"
     sessione.request = _con_timeout(sessione.request, timeout)
     errori = []
+    t1 = None
+    global SIMBAD_USATO
     for url in URL_SIMBAD_TAP:
-        try:
-            svc = pyvo.dal.TAPService(url, session=sessione)
-            t1 = svc.run_sync(q1, maxrec=3000).to_table()
+        for forma, q in (("domanda completa", q1), ("domanda semplice", q1b)):
+            try:
+                t1 = _tap_righe(url, q, sessione)
+                SIMBAD_USATO = f"{url.split('/')[2]}, {forma}"
+                break
+            except Exception as e:
+                errori.append(f"{url.split('/')[2]}: {e}")
+        if t1 is not None:
             break
-        except Exception as e:
-            errori.append(f"{url.split('/')[2]}: {type(e).__name__}")
-    else:
+    if t1 is None:
         raise ConnectionError("SIMBAD non raggiungibile (" + "; ".join(errori) +
                               "). Controlla la connessione a Internet e riprova più tardi.")
+    t1 = sorted(t1, key=lambda r: -float(r.get("nbref") or 0) if not _vuoto(r.get("nbref")) else 0)
     try:
-        t2 = svc.run_sync(q2, maxrec=5000).to_table()
+        t2 = _tap_righe(url, q2, sessione, 5000)
     except Exception:
         t2 = []
     nomi = {}
@@ -2071,14 +2265,47 @@ def analisi_oggetti(d, w, max_nomi=12, oggetti=None, log=None):
     import matplotlib.patheffects as pe
     fonte = "dati forniti"
     if oggetti is None:
+        # SIMBAD e NED interrogati insieme (in parallelo); se un oggetto è in
+        # entrambi si tiene quello di SIMBAD, con il redshift di NED se manca
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            f_sim = ex.submit(oggetti_simbad, w, d.shape)
+            f_ned = ex.submit(oggetti_ned, w, d.shape)
+            sim = ned = None
+            try:
+                sim = f_sim.result()
+                if log:
+                    log(f"  SIMBAD: {len(sim)} oggetti nel campo")
+            except Exception as e:
+                if log:
+                    log(f"  SIMBAD non raggiungibile ({str(e).splitlines()[0][:300]})")
+            try:
+                ned = f_ned.result()
+                if log:
+                    con_z = sum(1 for o in ned if o.get("z") is not None)
+                    log(f"  NED: {len(ned)} oggetti nel campo, {con_z} con il redshift")
+            except Exception as e2:
+                if log:
+                    log(f"  NED non raggiungibile ({str(e2).splitlines()[0][:300]})")
         try:
-            oggetti = oggetti_simbad(w, d.shape)
-            fonte = "SIMBAD"
-        except Exception as e:
+            ngc = oggetti_openngc(w, d.shape)
+        except Exception:
+            ngc = []
+        if sim is not None and ned is not None:
+            oggetti = unisci_oggetti(sim, ned, distanza_arcsec=2, prendi_z=True)
             if log:
-                log(f"  SIMBAD non raggiungibile ({str(e).splitlines()[0][:160]})")
+                log(f"  SIMBAD + NED: {len(oggetti)} oggetti diversi "
+                    f"({len(oggetti) - len(sim)} solo in NED)")
+            fonte = "SIMBAD + NED"
+        elif sim is not None:
+            oggetti, fonte = sim, "SIMBAD"
+        elif ned is not None:
+            oggetti = unisci_oggetti(ned, ngc)
+            fonte = "NED + OpenNGC" if ngc else "NED"
+        else:
+            if log:
                 log("  uso il catalogo OpenNGC incluso nel programma (NGC, IC, Messier; senza Internet)")
-            oggetti = oggetti_openngc(w, d.shape)
+            oggetti = ngc
             fonte = "OpenNGC, catalogo incluso"
     fig = _fig()
     ax, _ = _assi_wcs(fig, w, d, "Oggetti con nome nel campo")
@@ -2088,11 +2315,12 @@ def analisi_oggetti(d, w, max_nomi=12, oggetti=None, log=None):
     for o in oggetti:
         if len(messi) >= max_nomi:
             break
-        if not o["catalogo"] and o["riferimenti"] < 20:
+        if not o["catalogo"] and o["riferimenti"] < 20 and o.get("z") is None:
             continue
         if any(math.hypot(o["x"] - a, o["y"] - b) < distanza_min for a, b in messi):
             continue
         ax.plot(o["x"], o["y"], marker="+", color="#00e5ff", markersize=9, markeredgewidth=1.2)
+        # sull'immagine solo il nome: tipo, redshift e il resto sono nel CSV
         t = ax.text(o["x"] + 0.012 * nx, o["y"] + 0.012 * ny, o["nome"], color="white", fontsize=9)
         t.set_path_effects([pe.withStroke(linewidth=2.2, foreground="black")])
         messi.append((o["x"], o["y"]))
@@ -2106,8 +2334,9 @@ def analisi_oggetti(d, w, max_nomi=12, oggetti=None, log=None):
                       "ra_hms": Angle(o["ra"], u.deg).to_string(unit=u.hour, sep=":", precision=2),
                       "dec_dms": Angle(o["dec"], u.deg).to_string(unit=u.deg, sep=":", precision=1, alwayssign=True),
                       "tipo": o["tipo"],
-                      "riferimenti_bibliografici": o["riferimenti"] if o.get("fonte", "SIMBAD") == "SIMBAD" else "",
+                      "riferimenti_bibliografici": o["riferimenti"] if o.get("fonte", "SIMBAD").startswith(("SIMBAD", "NED")) else "",
                       "magnitudine": f"{o['magnitudine']:.2f}" if o.get("magnitudine") is not None else "",
+                      "redshift_z": f"{o['z']:.5g}" if o.get("z") is not None else "",
                       "fonte": o.get("fonte", "SIMBAD")})
     return fig, righe
 

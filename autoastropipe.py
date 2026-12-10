@@ -16,8 +16,10 @@ Sezioni (collassabili), una per ogni passo:
   4. Stretching           idem; ricostruzione zone rovinate o scarto del file
   5. Stack bianco e nero  riproiezione WCS e combinazione dei filtri
   6. Stack RGB            pesi R/G/B per ogni filtro, anteprima in tempo reale
-  7. Analisi scientifiche griglia WCS, SNR, gradiente, strutture, isofote,
-                          sorgenti, istogramma, profilo, oggetti con nome (SIMBAD)
+  7. Rifinitura           colori fedeli (Lupton), fondo cielo neutro, rumore a
+                          colori, curve, saturazione, contrasto locale, stelle
+  8. Analisi scientifiche griglia WCS, SNR, gradiente, strutture, isofote,
+                          sorgenti, istogramma, profilo, oggetti con nome (SIMBAD, NED)
 
 Tutto viene salvato nella cartella madre (scelte: aap_stato.json,
 log: aap_log.txt, tabella delle scelte: aap_scelte.csv, risultati: stack_*, analisi_*).
@@ -49,6 +51,7 @@ import tkinter.font as tkfont
 from tkinter import ttk, filedialog
 
 import motore_aap as M
+import rifinitura as RF
 
 NOME = M.NOME_PROGRAMMA
 TITOLO = f"{NOME} ({M.SIGLA}) {M.VERSIONE}  —  {M.COPYRIGHT}"
@@ -60,6 +63,14 @@ ZOOM_MIN, ZOOM_MAX, ZOOM_PASSO = 0.8, 2.8, 0.1
 MAX_LATO_PANNELLO = 1400
 MODI_MEMORIA = {"Ibrida (consigliata)": "ibrido", "Solo RAM (più veloce)": "ram",
                 "Solo disco (poca RAM)": "disco"}
+METODI_RIFINITURA = {"Colori fedeli (Lupton, consigliato)": "lupton", "Classico (come la sezione 6)": "classico"}
+BARRE_RIFINITURA = (  # chiave, minimo, massimo, passo, solo per Lupton
+    ("q", 1, 30, 0.5, True), ("bianco", 0.2, 5, 0.05, True), ("nero", -3, 10, 0.1, True),
+    ("piedistallo", 0, 0.2, 0.005, False), ("rumore_colore", 0, 10, 0.5, False), ("rumore_luce", 0, 1, 0.05, False),
+    ("gamma", 0.4, 3, 0.05, False), ("contrasto", -0.5, 1, 0.05, False), ("saturazione", 0, 3, 0.05, False),
+    ("contrasto_locale", 0, 1.5, 0.05, False), ("raggio_locale", 10, 300, 5, False), ("nitidezza", 0, 2, 0.05, False),
+    ("stelle", 0, 1, 0.05, False), ("dimensione_stelle", 3, 25, 1, False))
+LATO_DETTAGLIO = 900
 METODI_STACK = {"Media pesata": "media", "Mediana": "mediana", "Massimo": "massimo"}
 GRIGLIE = {"Griglia del file di riferimento": "riferimento",
            "Mosaico di tutti i campi, orientato come le immagini": "mosaico"}
@@ -793,7 +804,12 @@ class App(tk.Tk):
                     "TkCaptionFont", "TkSmallCaptionFont", "TkIconFont", "TkTooltipFont")
 
     def __init__(self):
-        super().__init__()
+        super().__init__(className="AutoAstroPipe")     # nome della finestra per il dock di Ubuntu
+        try:
+            self._icona = tk.PhotoImage(file=str(M.percorso_dati("autoastropipe.png")))
+            self.iconphoto(True, self._icona)
+        except (tk.TclError, OSError):
+            pass
         self.title(TITOLO)
         self.geometry("1440x880")
         self.minsize(1000, 640)
@@ -814,6 +830,9 @@ class App(tk.Tk):
         self.nomi = []
         self._immagini = {}
         self.riproiettate = {}         # nome -> array sulla griglia dello stack
+        self.riproiettate_lin = {}     # nome -> dati lineari (σ) sulla griglia, per la rifinitura Lupton
+        self.rif_ant = None            # anteprime per la rifinitura
+        self._rif_centro = None        # centro del dettaglio 1:1 (pixel della griglia)
         self.griglia_stack = None      # (chiave, wcs, shape)
         self.stack = None              # (array, wcs)
         self.rgb_anteprime = {}
@@ -903,7 +922,7 @@ class App(tk.Tk):
         larg = tkfont.nametofont("TkDefaultFont").measure("0")
         for k, l in zip(("inc", "file", "filtro", "lambda", "nr", "bg", "st"), (3, 11, 8, 8, 7, 6, 10)):
             self.tab_file.column(k, width=l * larg + p(12))
-        for sc in getattr(self, "_scale_rgb", []):
+        for sc in getattr(self, "_scale_rgb", []) + getattr(self, "_scale_rif", []):
             sc.configure(width=p(18), sliderlength=p(28))
         for w in getattr(self, "_note_wrap", []):
             w.configure(wraplength=p(380))
@@ -975,6 +994,7 @@ class App(tk.Tk):
         self._sez_stretch(c)
         self._sez_stack(c)
         self._sez_rgb(c)
+        self._sez_rifinitura(c)
         self._sez_analisi(c)
         self.cb_step.configure(values=[x.titolo for x in self.sezioni])
         self._costruisci_menu()
@@ -1348,11 +1368,73 @@ class App(tk.Tk):
         ttk.Combobox(b, textvariable=self.var_fmt_rgb, values=list(M.FORMATI_IMMAGINE), state="readonly").pack(fill=tk.X)
         ttk.Button(b, text="💾  Salva RGB (FITS + immagine)", style="Grande.TButton",
                    command=self._salva_rgb).pack(fill=tk.X, pady=(10, 0))
+        self._nota(b, "Per fondo cielo neutro, colori fedeli e meno grana continua con la sezione 7 (Rifinitura).").pack(fill=tk.X)
         self.sez_rgb = s
 
     # ---------------------------------------------------------------- sezione 7
+    def _sez_rifinitura(self, c):
+        s = self._nuova_sezione(c, "7. Rifinitura (colori, fondo, rumore, stelle)", self._apri_sez_rif)
+        b = s.corpo
+        self._nota(b, "Rende l'immagine a colori come quelle pubblicate: fondo cielo neutro (niente sfondo bluastro "
+                      "o verdognolo), colori fedeli anche nelle parti brillanti, meno grana, più contrasto. "
+                      "Usa i filtri, i pesi e il ritaglio delle sezioni 5 e 6.").pack(fill=tk.X)
+        ttk.Label(b, text="Come combinare i colori:", style="Campo.TLabel").pack(anchor="w", pady=(6, 0))
+        param = dict(RF.PARAMETRI_PREDEFINITI, **(self.cfg.get("rifinitura") or {}))
+        self.var_rif_metodo = tk.StringVar(value=next((k for k, v in METODI_RIFINITURA.items() if v == param["metodo"]),
+                                                      list(METODI_RIFINITURA)[0]))
+        cb = ttk.Combobox(b, textvariable=self.var_rif_metodo, values=list(METODI_RIFINITURA), state="readonly")
+        cb.pack(fill=tk.X)
+        cb.bind("<<ComboboxSelected>>", lambda e: self._cambia_rif(metodo=True))
+        self._nota(b, "Colori fedeli: i filtri vengono usati in forma lineare e tirati tutti insieme con lo stretching "
+                      "asinh di Lupton (il metodo delle immagini SDSS): il colore di stelle e galassie non sbiadisce "
+                      "verso il bianco. Classico: usa le immagini già tirate filtro per filtro (sezioni 2-4).").pack(fill=tk.X)
+        ttk.Button(b, text="▶  Prepara la rifinitura", style="Grande.TButton",
+                   command=self._prepara_rifinitura).pack(fill=tk.X, pady=(8, 4))
+        self.chk_rif_dettaglio = CasellaGrande(b, "Anteprima al 100% (dettaglio) per giudicare grana e stelle", False,
+                                               lambda v: self._aggiorna_rif(ricrea=True))
+        self.chk_rif_dettaglio.pack(fill=tk.X)
+        self._nota(b, "Con l'anteprima intera, un clic sull'immagine sceglie la zona del dettaglio.").pack(fill=tk.X)
+        self.chk_rif = {}
+        for k, testo in (("neutro", "Fondo cielo neutro (toglie lo sfondo colorato)"),
+                         ("bilancia", "Bilancia il bianco"),
+                         ("centri", "Ripara i centri neri delle stelle sature")):
+            ch = CasellaGrande(b, testo, bool(param[k]), lambda v: self._cambia_rif())
+            ch.pack(fill=tk.X)
+            self.chk_rif[k] = ch
+        self.fr_rif = ttk.Frame(b)
+        self.fr_rif.pack(fill=tk.X, pady=(6, 0))
+        self.barre_rif = {}
+        self._scale_rif = []
+        self._righe_lupton = []
+        for i, (k, da, a, passo, solo_lupton) in enumerate(BARRE_RIFINITURA):
+            ttk.Label(self.fr_rif, text=RF.ETICHETTE[k]).grid(row=i, column=0, sticky="w", padx=(0, 6))
+            v = tk.DoubleVar(value=float(param[k]))
+            sc = tk.Scale(self.fr_rif, from_=da, to=a, resolution=passo, orient=tk.HORIZONTAL, variable=v,
+                          showvalue=True, font="TkDefaultFont", highlightthickness=0,
+                          command=lambda _v: self._cambia_rif())
+            sc.grid(row=i, column=1, sticky="ew")
+            self.barre_rif[k] = v
+            self._scale_rif.append(sc)
+            if solo_lupton:
+                self._righe_lupton.append(sc)
+        self.fr_rif.columnconfigure(1, weight=1)
+        ttk.Button(b, text="↺  Valori consigliati", command=self._rif_predefiniti).pack(fill=tk.X, pady=(6, 0))
+        self._nota(b, "Le barre agiscono subito sull'anteprima. Rumore a colori: leviga la grana colorata del fondo. "
+                      "Contrasto locale: separa bracci, filamenti e polveri. Riduzione delle stelle: fa risaltare "
+                      "nebulose e galassie.").pack(fill=tk.X)
+        ttk.Label(b, text="Formato dell'immagine:", style="Campo.TLabel").pack(anchor="w", pady=(6, 0))
+        self.var_fmt_rif = tk.StringVar(value=self.cfg.get("formato_rif", "TIFF 16 bit"))
+        ttk.Combobox(b, textvariable=self.var_fmt_rif, values=list(M.FORMATI_IMMAGINE), state="readonly").pack(fill=tk.X)
+        ttk.Button(b, text="💾  Salva l'immagine rifinita (FITS + immagine)", style="Grande.TButton",
+                   command=self._salva_rifinitura).pack(fill=tk.X, pady=(10, 0))
+        self._nota(b, "Salva stack_rgb_rifinito.fits (con coordinate WCS) e l'immagine, a piena risoluzione, "
+                      "nella cartella madre.").pack(fill=tk.X)
+        self.sez_rif = s
+        self._stato_barre_lupton()
+
+    # ---------------------------------------------------------------- sezione 7
     def _sez_analisi(self, c):
-        s = self._nuova_sezione(c, "7. Analisi scientifiche", self._apri_sez_analisi)
+        s = self._nuova_sezione(c, "8. Analisi scientifiche", self._apri_sez_analisi)
         b = s.corpo
         self._nota(b, "Usano stack_bn.fits della cartella madre (con le coordinate WCS).").pack(fill=tk.X)
         self.chk_analisi = {}
@@ -1367,7 +1449,8 @@ class App(tk.Tk):
         self.num_nomi = NumeroGrande(f, self.cfg.get("max_nomi", 12), passo=1, minimo=1, massimo=60, intero=True)
         self.num_nomi.pack(side=tk.LEFT, padx=6)
         self._nota(b, "Vengono scelti i più famosi (più citati nella letteratura scientifica); "
-                      "il CSV contiene tutti gli oggetti trovati. Serve Internet (SIMBAD).").pack(fill=tk.X)
+                      "il CSV contiene tutti gli oggetti trovati, con il redshift delle galassie. Serve Internet: SIMBAD, "
+                      "oppure NED (archivio NASA delle galassie); senza rete il catalogo NGC/IC incluso.").pack(fill=tk.X)
         ttk.Label(b, text="Formato delle immagini:", style="Campo.TLabel").pack(anchor="w", pady=(6, 0))
         self.var_fmt_an = tk.StringVar(value=self.cfg.get("formato_an", "PNG 8 bit"))
         ttk.Combobox(b, textvariable=self.var_fmt_an, values=list(M.FORMATI_IMMAGINE), state="readonly").pack(fill=tk.X)
@@ -1388,7 +1471,8 @@ class App(tk.Tk):
         ttk.Label(f, text=M.COPYRIGHT, style="Campo.TLabel").pack(anchor="w", pady=(12, 0))
         ttk.Label(f, text="Dall'immagine FITS grezza all'analisi scientifica: rumore, fondo, stretching,\n"
                           "stack in bianco e nero e RGB, analisi e oggetti con nome.\n"
-                          "Legge anche i file .asdf del Nancy Grace Roman Space Telescope.", justify="left"
+                          "Legge anche i file .asdf del Nancy Grace Roman Space Telescope.\n"
+                          "Rifinitura a colori: colori fedeli (Lupton 2004), fondo neutro, meno grana.", justify="left"
                   ).pack(anchor="w", pady=(12, 0))
         ttk.Label(f, text="Catalogo OpenNGC di Mattia Verga (licenza CC BY-SA 4.0).\n"
                           "Usa astropy, photutils, reproject, scikit-image, matplotlib, asdf, gwcs.",
@@ -1529,6 +1613,9 @@ class App(tk.Tk):
             except Exception:
                 pass
         self.riproiettate.clear()
+        self.riproiettate_lin.clear()
+        self.rif_ant = None
+        self._rif_centro = None
         self.griglia_stack = self.stack = None
         self.rgb_anteprime.clear()
         self.pesi_rgb = {}
@@ -1539,7 +1626,7 @@ class App(tk.Tk):
             for w in fr.winfo_children():
                 w.destroy()
         self._scale_rgb = []
-        for sez in (self.sez_stack, self.sez_rgb, self.sez_an):
+        for sez in (self.sez_stack, self.sez_rgb, self.sez_rif, self.sez_an):
             sez.imposta_stato("")
         self.madre = p
         self.stato = M.Stato(p)
@@ -2200,20 +2287,26 @@ class App(tk.Tk):
             return None
         return nomi
 
-    def _prepara_riproiezioni(self, nomi, log, prog):
-        """Elabora ogni file a piena risoluzione e lo riproietta sulla griglia comune."""
+    def _prepara_riproiezioni(self, nomi, log, prog, lineare=False):
+        """Elabora ogni file a piena risoluzione e lo riproietta sulla griglia comune.
+        Con lineare=True i dati restano lineari, in unità di rumore (per Lupton)."""
         w, shape = self._calcola_griglia(nomi)
         chiave_g = (self._parametri_griglia(), tuple(nomi))
         if self.griglia_stack is None or self.griglia_stack[0] != chiave_g:
-            for _ch, a in self.riproiettate.values():
-                self.pipe.mem.libera(a)
+            for diz in (self.riproiettate, self.riproiettate_lin):
+                for _ch, a in diz.values():
+                    self.pipe.mem.libera(a)
             self.riproiettate = {}
+            self.riproiettate_lin = {}
         self.griglia_stack = (chiave_g, w, shape)
         scala = M.scala_pixel_deg(w)
+        dove = self.riproiettate_lin if lineare else self.riproiettate
         for i, n in enumerate(nomi):
             s = self.scelte(n)
+            if lineare:
+                s = dict(s, stretch={"algo": "nessuno", "valore": None})
             ch = M.chiave_scelte(self.immagine(n), s)
-            if n in self.riproiettate and self.riproiettate[n][0] == ch:
+            if n in dove and dove[n][0] == ch:
                 continue
             log(f"[{i + 1}/{len(nomi)}] {n}: elaborazione a piena risoluzione")
             img = self.immagine(n)
@@ -2221,9 +2314,9 @@ class App(tk.Tk):
                                             lambda fase, k, t: prog(f"{n} {fase}", k, t), log)
             arr_r, w_r = M.riduci_per_griglia(arr, img.wcs, scala, self.pipe.mem)
             log(f"{n}: riproiezione sulla griglia comune {shape[1]}×{shape[0]}")
-            dst = self.pipe.mem.alloca(f"rip_{Path(n).stem}", shape)
+            dst = self.pipe.mem.alloca(f"rip{'lin' if lineare else ''}_{Path(n).stem}", shape)
             M.riproietta(arr_r, w_r, w, shape, dst, progresso=lambda k, t: prog(f"{n} riproiezione", k, t))
-            self.riproiettate[n] = (ch, dst)
+            dove[n] = (ch, dst)
             del arr, arr_r
             M.restituisci_ram()
         return w, shape
@@ -2570,7 +2663,200 @@ class App(tk.Tk):
 
         self.esegui("Salvataggio dell'immagine RGB", lavoro, fatto)
 
-    # ================================================================ sezione 7: analisi
+    # ================================================================ sezione 7: rifinitura
+    def _parametri_rif(self):
+        p = {k: float(v.get()) for k, v in self.barre_rif.items()}
+        p.update({k: ch.get() for k, ch in self.chk_rif.items()})
+        p["metodo"] = METODI_RIFINITURA.get(self.var_rif_metodo.get(), "lupton")
+        return p
+
+    def _stato_barre_lupton(self):
+        lupton = METODI_RIFINITURA.get(self.var_rif_metodo.get()) == "lupton"
+        for sc in self._righe_lupton:
+            sc.configure(state=tk.NORMAL if lupton else tk.DISABLED)
+
+    def _rif_predefiniti(self):
+        for k, v in self.barre_rif.items():
+            v.set(float(RF.PARAMETRI_PREDEFINITI[k]))
+        for k, ch in self.chk_rif.items():
+            ch.set(RF.PARAMETRI_PREDEFINITI[k])
+        self._cambia_rif()
+
+    def _cambia_rif(self, metodo=False):
+        self._stato_barre_lupton()
+        p = self._parametri_rif()
+        self._salva_cfg("rifinitura", p)
+        if metodo and self.rif_ant is not None and self.rif_ant["metodo"] != p["metodo"]:
+            self._prepara_rifinitura()
+            return
+        self._aggiorna_rif()
+
+    def _apri_sez_rif(self):
+        self._stato_barre_lupton()
+        if self.rif_ant is not None:
+            self._aggiorna_rif(ricrea=True)
+        else:
+            self.visore.messaggio("Rifinitura", "Prepara prima l'RGB nella sezione 6, poi premi "
+                                                "'Prepara la rifinitura'.")
+
+    def _sorgente_rif(self, metodo):
+        return self.riproiettate_lin if metodo == "lupton" else self.riproiettate
+
+    def _prepara_rifinitura(self):
+        if not self.rgb_anteprime or self.griglia_stack is None:
+            avviso(self, "Rifinitura", "Prepara prima le immagini dell'RGB (sezione 6): la rifinitura usa i "
+                                       "filtri e i pesi rosso / verde / blu scelti lì.")
+            return
+        nomi = list(self.rgb_anteprime)
+        p = self._parametri_rif()
+
+        def lavoro(log, prog):
+            if p["metodo"] == "lupton":
+                log("Colori fedeli: preparo i dati lineari di ogni filtro (la prima volta richiede un po' di tempo)")
+                self._prepara_riproiezioni(nomi, log, prog, lineare=True)
+            sorgente = self._sorgente_rif(p["metodo"])
+            ant = [M.anteprima(sorgente[n][1], 1400) for n in nomi]
+            ny, nx = self.griglia_stack[2]
+            f = max(1, math.ceil(max(ny, nx) / 1400))
+            return {"metodo": p["metodo"], "nomi": nomi, "piani": ant, "f": f}
+
+        def fatto(r):
+            self.rif_ant = r
+            self.sez_rif.imposta_stato("pronta")
+            self._aggiorna_rif(ricrea=True)
+
+        self.esegui("Preparazione della rifinitura", lavoro, fatto)
+
+    def _piani_ant_rif(self):
+        """Anteprime dei filtri, ritagliate come lo stack (se c'è un ritaglio)."""
+        piani, f = self.rif_ant["piani"], self.rif_ant["f"]
+        r = self.ritaglio()
+        if r:
+            y0, y1, x0, x1 = r
+            piani = [a[y0 // f:math.ceil(y1 / f), x0 // f:math.ceil(x1 / f)] for a in piani]
+        return piani, f
+
+    def _stat_rif(self, p, pesi):
+        piani, f = self._piani_ant_rif()
+        return RF.prepara_statistiche(piani, pesi, p, f)
+
+    def _aggiorna_rif(self, ricrea=False):
+        if self.rif_ant is None:
+            return
+        if getattr(self, "_rif_timer", None):
+            self.after_cancel(self._rif_timer)
+        self._rif_ricrea = getattr(self, "_rif_ricrea", False) or ricrea
+        self._rif_timer = self.after(120, self._disegna_rif)
+
+    def _disegna_rif(self):
+        self._rif_timer = None
+        ricrea, self._rif_ricrea = self._rif_ricrea, False
+        p = self._parametri_rif()
+        if self.rif_ant["metodo"] != p["metodo"]:
+            return
+        pc = self._pesi_correnti()
+        nomi = self.rif_ant["nomi"]
+        pesi = [pc.get(n, (1, 1, 1)) for n in nomi]
+        try:
+            stat = self._stat_rif(p, pesi)
+            if self.chk_rif_dettaglio.get():
+                sorgente = self._sorgente_rif(p["metodo"])
+                ny, nx = self.griglia_stack[2]
+                r = self.ritaglio() or [0, ny, 0, nx]
+                if self._rif_centro is None:
+                    self._rif_centro = ((r[0] + r[1]) // 2, (r[2] + r[3]) // 2)
+                yc, xc = self._rif_centro
+                lato = LATO_DETTAGLIO
+                y0 = int(min(max(yc - lato // 2, r[0]), max(r[0], r[1] - lato)))
+                x0 = int(min(max(xc - lato // 2, r[2]), max(r[2], r[3] - lato)))
+                y1, x1 = min(y0 + lato, r[1]), min(x0 + lato, r[3])
+                piani = [np.asarray(sorgente[n][1][y0:y1, x0:x1], dtype=np.float32) for n in nomi]
+                base = RF.immagine_base(piani, pesi, p, stat["bianco_lupton"], 1.0)
+                img = RF.rifinisci(base, p, stat["canali"], 1.0)
+                titolo = (f"Rifinitura — DETTAGLIO al 100% ({x1 - x0}×{y1 - y0} pixel): così si vedono grana e "
+                          f"stelle come nell'immagine salvata")
+            else:
+                piani, f = self._piani_ant_rif()
+                base = RF.immagine_base(piani, pesi, p, stat["bianco_lupton"], f)
+                img = RF.rifinisci(base, p, stat["canali"], f)
+                titolo = ("Rifinitura — immagine intera (ridotta): muovi le barre; clic su un punto per vederlo "
+                          "al 100%")
+        except Exception as e:
+            self.scrivi(f"Rifinitura: {type(e).__name__}: {e}")
+            return
+        forma = img.shape
+        if ricrea or forma != getattr(self, "_rif_forma", None) or not self.visore.aggiorna_rgb(img):
+            self.visore.immagine(img, titolo, rgb=True,
+                                 clic=None if self.chk_rif_dettaglio.get() else self._clic_rif)
+        self._rif_forma = forma
+        fondo = [round(float(x), 3) for x in stat["canali"]["fondo"]]
+        self.visore.info(f"Fondo dei canali R G B prima della neutralizzazione: {fondo[0]}  {fondo[1]}  {fondo[2]}")
+
+    def _clic_rif(self, _dati, ev):
+        if ev.xdata is None or self.rif_ant is None:
+            return
+        f = self.rif_ant["f"]
+        r = self.ritaglio()
+        y0, x0 = (r[0], r[2]) if r else (0, 0)
+        self._rif_centro = (int(y0 + ev.ydata * f), int(x0 + ev.xdata * f))
+        self.chk_rif_dettaglio.set(True)
+        self._aggiorna_rif(ricrea=True)
+
+    def _salva_rifinitura(self):
+        if self.rif_ant is None or self.griglia_stack is None:
+            avviso(self, "Rifinitura", "Premi prima 'Prepara la rifinitura'.")
+            return
+        p = self._parametri_rif()
+        if self.rif_ant["metodo"] != p["metodo"]:
+            self._prepara_rifinitura()
+            return
+        fmt = self.var_fmt_rif.get()
+        self._salva_cfg("formato_rif", fmt)
+        nomi = self.rif_ant["nomi"]
+        pc = self._pesi_correnti()
+        pesi = [pc.get(n, (1, 1, 1)) for n in nomi]
+        stat = self._stat_rif(p, pesi)
+        sorgente = self._sorgente_rif(p["metodo"])
+        _, w, shape = self.griglia_stack
+        r = self.ritaglio()
+        ry0, ry1, rx0, rx1 = r if r else (0, shape[0], 0, shape[1])
+        if r:
+            w = M.ritaglia_wcs(w, ry0, rx0)
+        ny, nx = ry1 - ry0, rx1 - rx0
+        p_fits = self.madre / "stack_rgb_rifinito.fits"
+        p_img = self.madre / f"stack_rgb_rifinito{M.FORMATI_IMMAGINE[fmt]}"
+        if p_fits.exists() and not domanda(self, "Sovrascrivere?", f"{p_fits.name} esiste già. Sovrascriverlo?"):
+            return
+        self.stato.imposta_globale("rifinitura", p, "Rifinitura: " + ", ".join(f"{k} {v}" for k, v in p.items()))
+
+        def lavoro(log, prog):
+            rgb = self.pipe.mem.alloca("rifinito", (ny, nx, 3))
+            log(f"Rifinitura a piena risoluzione {nx}×{ny} ({'colori fedeli' if p['metodo'] == 'lupton' else 'classica'})")
+            RF.rifinisci_a_tasselli(lambda a, b, c, d: [np.asarray(sorgente[n][1][ry0 + a:ry0 + b, rx0 + c:rx0 + d],
+                                                                   dtype=np.float32) for n in nomi],
+                                    (ny, nx), pesi, p, stat, rgb, progresso=lambda k, t: prog("Rifinitura", k, t))
+            storia = ["Stack RGB rifinito (" + ("Lupton" if p["metodo"] == "lupton" else "classico") + ")"]
+            storia += [f"{n}: R {q[0]} G {q[1]} B {q[2]}" for n, q in zip(nomi, pesi)]
+            storia += [f"{k} = {v}" for k, v in p.items()]
+            log("Scrittura del FITS (cubo a 3 piani)")
+            M.salva_fits([rgb[..., 0], rgb[..., 1], rgb[..., 2]], w, p_fits, storia)
+            log("Scrittura dell'immagine")
+            M.salva_immagine(rgb, p_img, fmt, firma=self.var_firma.get())
+            self.pipe.mem.libera(rgb)
+            del rgb
+            M.restituisci_ram()
+            return p_fits, p_img
+
+        def fatto(res):
+            self.stato.evento(f"Immagine rifinita salvata: {res[0].name}, {res[1].name}")
+            self.stato.salva()
+            self.sez_rif.imposta_stato("salvata")
+            self.scrivi(f"Salvati {res[0].name} e {res[1].name}")
+            avviso(self, "Salvato", f"Salvati nella cartella madre:\n{res[0].name}\n{res[1].name}")
+
+        self.esegui("Salvataggio dell'immagine rifinita", lavoro, fatto)
+
+    # ================================================================ sezione 8: analisi
     def _apri_sez_analisi(self):
         if self.risultati_analisi:
             self._mostra_analisi(self.indice_analisi)
@@ -2942,6 +3228,68 @@ def _prova_interfaccia(madre, v):
         app.destroy()
 
 
+def _prova_rifinitura(cartella, v):
+    """Rifinitura: fondo neutro, grana colorata, colori fedeli (Lupton), tasselli,
+    centri neri e dati lineari del motore."""
+    rng = np.random.default_rng(3)
+    n = 400
+    yy, xx = np.mgrid[:n, :n]
+    gal = np.exp(-np.hypot(xx - 200, yy - 200) / 40)
+    stelle = np.zeros((n, n))
+    for _k in range(40):
+        y, x = rng.integers(15, n - 15, 2)
+        stelle += rng.uniform(5, 80) * np.exp(-((yy - y) ** 2 + (xx - x) ** 2) / (2 * 1.5 ** 2))
+    piani = [np.clip(f + 0.5 * gal * k + 0.02 * stelle * k + rng.normal(0, 0.03, (n, n)), 0, 1).astype(np.float32)
+             for f, k in zip((0.10, 0.18, 0.30), (1.0, 0.8, 0.6))]
+    pesi = [(1, 0, 0), (0, 1, 0), (0, 0, 1)]
+    p = dict(RF.PARAMETRI_PREDEFINITI, metodo="classico")
+    stat = RF.prepara_statistiche(piani, pesi, p, 1.0)
+    base = RF.immagine_base(piani, pesi, p)
+    out = RF.rifinisci(base, p, stat["canali"])
+    ang = (slice(0, 80), slice(0, 80))
+    fondo = [float(np.median(out[ang][..., c])) for c in range(3)]
+    v(max(fondo) - min(fondo) < 0.01,
+      f"rifinitura: fondo cielo neutro (R G B {fondo[0]:.3f} {fondo[1]:.3f} {fondo[2]:.3f}; prima 0,10 0,18 0,30)")
+
+    def grana(img):
+        y = RF._luminanza(img[ang])
+        return float(np.std(img[ang][..., 2] - y) + np.std(img[ang][..., 0] - y))
+
+    g0, g1 = grana(np.clip(base, 0, 1)), grana(out)
+    v(g1 < 0.5 * g0, f"rifinitura: grana colorata del fondo ridotta da {g0:.3f} a {g1:.3f}")
+    dst = np.zeros((n, n, 3), np.float32)
+    RF.rifinisci_a_tasselli(lambda a, b, c, d: [x[a:b, c:d] for x in piani], (n, n), pesi, p, stat, dst, tassello=160)
+    diff = float(np.abs(dst - out).max())
+    v(diff < 1e-3, f"rifinitura a tasselli identica all'immagine intera (differenza {diff:.1e})")
+    lin = [(gal * k * 300 + stelle * k * 40 + rng.normal(0, 1, (n, n))).astype(np.float32) for k in (1.0, 0.5, 0.25)]
+    pl = dict(RF.PARAMETRI_PREDEFINITI, metodo="lupton", rumore_colore=0, rumore_luce=0, contrasto=0, saturazione=1.0,
+              contrasto_locale=0, nitidezza=0, neutro=False, bilancia=False, piedistallo=0.0)
+    st = RF.prepara_statistiche(lin, pesi, pl, 1.0)
+    b = RF.immagine_base(lin, pesi, pl, st["bianco_lupton"])
+    rapporti = [b[200, 200 + r][0] / b[200, 200 + r][1] for r in (0, 30, 60)]
+    v(all(abs(x - 2.0) < 0.15 for x in rapporti),
+      "rifinitura: colori fedeli (Lupton), rapporto rosso/verde " + " · ".join(f"{x:.2f}" for x in rapporti)
+      + " dal centro al bordo (vero 2,00)")
+    a = piani[0].copy()
+    a[200:203, 300:303] = np.nan
+    a[197:206, 297:306][np.isfinite(a[197:206, 297:306])] = 0.95
+    r = RF.ripara_centri(a)
+    v(np.isfinite(r[200:203, 300:303]).all() and float(r[201, 301]) > 0.9, "rifinitura: centro nero di una stella riparato")
+    pf = cartella / "lineare.fits"
+    _fits_sintetico(pf, "F200W", 0, 0.06, buco=False, seme=21)
+    img = M.ImmagineFITS(pf)
+    pipe = M.Pipeline(cartella, M.Memoria("ram", 2))
+    arr, lim = pipe.elabora(img, {"nr": {"algo": "gaussiano", "valore": None}, "bg": {}, "usa_bg": False,
+                                  "stretch": {"algo": "nessuno", "valore": None}},
+                            M.stima_rumore(img.dati), log=lambda m: None)
+    arr = np.asarray(arr)
+    med, sig = float(np.nanmedian(arr[50:150, 50:150])), M.rumore_pixel(arr[50:650, 50:650])
+    v(abs(med) < 0.6 and 0.8 < sig < 1.2, f"dati lineari per Lupton: fondo {med:.2f}, rumore {sig:.2f} σ (attesi 0 e 1)")
+    img.chiudi()
+    pipe.mem.pulisci_temporanei()
+    v(M.percorso_dati("autoastropipe.png").exists(), "icona del programma inclusa")
+
+
 def _prova_scelta_cartella(v):
     """La finestra di scelta della cartella: ambiente ripulito per zenity."""
     vecchio = dict(os.environ)
@@ -3105,6 +3453,14 @@ def autotest():
                                                     f"tra cui {', '.join(o['nome'] for o in ogg[:4])}")
         fig, righe = M.analisi_oggetti(d, w2, oggetti=ogg)
         v(righe and righe[0]["fonte"] == "OpenNGC", "analisi oggetti con OpenNGC (senza Internet)")
+        ned_finto = [dict(nome="HUDF J004904.8-721048", nome_simbad="HUDF J004904.8-721048", altri_nomi="",
+                          ra=ogg[0]["ra"] + 0.004, dec=ogg[0]["dec"], x=ogg[0]["x"] + 40, y=ogg[0]["y"], tipo="galassia",
+                          riferimenti=7, catalogo=False, magnitudine=None, fonte="NED", z=2.31),
+                     dict(ogg[0], fonte="NED", z=None, riferimenti=300)]
+        uniti = M.unisci_oggetti(ned_finto, ogg)
+        fig, righe = M.analisi_oggetti(d, w2, oggetti=uniti)
+        v(len(uniti) == len(ogg) + 1 and any(r["redshift_z"] == "2.31" for r in righe),
+          f"oggetti: NED unito al catalogo incluso senza doppioni, redshift nel CSV ({len(uniti)} oggetti)")
         stato = M.Stato(madre)
         stato.imposta("f090.fits", "nr", scelte["nr"], "prova")
         v((madre / M.FILE_LOG).read_text(encoding="utf-8").count("f090.fits") >= 1, f"stato e log ({M.FILE_LOG})")
@@ -3132,6 +3488,9 @@ def autotest():
         _prova_raggi_x(cx, v)
         _prova_interfaccia(madre, v)
         _prova_scelta_cartella(v)
+        crf = madre / "prova_rifinitura"
+        crf.mkdir()
+        _prova_rifinitura(crf, v)
         cr = madre / "prova_roman"          # dopo la prova della finestra: niente domande sui file .asdf
         cr.mkdir()
         _prova_roman(cr, v)
@@ -3162,11 +3521,28 @@ def diagnostica():
     try:
         t0 = time.time()
         ogg = M.oggetti_simbad(w, (1000, 1000))
-        print(f"[ok] SIMBAD: {len(ogg)} oggetti nel campo di NGC 346 ({time.time() - t0:.0f} s)")
+        print(f"[ok] SIMBAD: {len(ogg)} oggetti nel campo di NGC 346 ({time.time() - t0:.0f} s; {M.SIMBAD_USATO})")
         for o in ogg[:8]:
             print(f"       {o['nome']:<25} {o['tipo']:<8} rif={o['riferimenti']}")
     except Exception as e:
         print(f"[ERRORE] SIMBAD: {type(e).__name__}: {e}")
+    w2 = WCS(naxis=2)                       # Hubble eXtreme Deep Field: campo profondo
+    w2.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    w2.wcs.crval = [53.1625, -27.7914]
+    w2.wcs.crpix = [1000, 1000]
+    w2.wcs.cdelt = [-1.6667e-5, 1.6667e-5]
+    for nome, ww in (("NGC 346", w), ("XDF", w2)):
+        try:
+            t0 = time.time()
+            ogg = M.oggetti_ned(ww, (2000, 2000) if nome == "XDF" else (1000, 1000))
+            con_z = [o for o in ogg if o.get("z") is not None]
+            print(f"[ok] NED: {len(ogg)} oggetti nel campo di {nome}, {len(con_z)} con redshift ({time.time() - t0:.0f} s)")
+            for o in ogg[:5]:
+                print(f"       {o['nome']:<28} {o['tipo']:<14} z={o['z'] if o['z'] is not None else '-'} rif={o['riferimenti']}")
+            if nome == "XDF":
+                print(f"       colonne di NED: {', '.join(M.NED_COLONNE)}")
+        except Exception as e:
+            print(f"[ERRORE] NED ({nome}): {type(e).__name__}: {e}")
     try:
         ogg = M.oggetti_openngc(w, (1000, 1000))
         print(f"[ok] catalogo OpenNGC incluso: {len(ogg)} oggetti nel campo di NGC 346: "

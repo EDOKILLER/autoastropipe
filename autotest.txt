@@ -1,4 +1,4 @@
-AUTOTEST AutoAstroPipe (AAP) 2.2 - © 2026 Edoardo Battistel
+AUTOTEST AutoAstroPipe (AAP) 2.3 - © 2026 Edoardo Battistel
 [ok] nomi dai filtri: ['f090.fits', 'f200a.fits', 'f200b.fits']
 [ok] copia verificata, originali e cartelle vuote cancellati
 [ok] filtro F090W, λ 0.9 µm, WCS
@@ -6,10 +6,10 @@ AUTOTEST AutoAstroPipe (AAP) 2.2 - © 2026 Edoardo Battistel
 [ok] stima del rumore σ = 0.97
 [ok] riduzione rumore 'gaussiano' (0.1 s), SNR 47.5 -> 244.4
 [ok] riduzione rumore 'mediano' (0.1 s), SNR 47.5 -> 299.2
-[ok] riduzione rumore 'box' (0.1 s), SNR 47.5 -> 283.8
-[ok] riduzione rumore 'wavelet' (0.6 s), SNR 47.5 -> 127.4
+[ok] riduzione rumore 'box' (0.0 s), SNR 47.5 -> 283.8
+[ok] riduzione rumore 'wavelet' (0.4 s), SNR 47.5 -> 127.4
 [ok] riduzione rumore 'tv' (0.1 s), SNR 47.5 -> 259.4
-[ok] riduzione rumore 'nlmeans' (0.3 s), SNR 47.5 -> 314.0
+[ok] riduzione rumore 'nlmeans' (0.2 s), SNR 47.5 -> 314.0
 [ok] fondo 'mediana' mediana 12.42
 [ok] fondo 'sextractor' mediana 12.17
 [ok] fondo 'mmm' mediana 12.06
@@ -54,6 +54,7 @@ AUTOTEST AutoAstroPipe (AAP) 2.2 - © 2026 Edoardo Battistel
 [ok] analisi 'oggetti' (1 righe CSV)
 [ok] catalogo OpenNGC incluso: 1 oggetti nel campo, tra cui NGC 346
 [ok] analisi oggetti con OpenNGC (senza Internet)
+[ok] oggetti: NED unito al catalogo incluso senza doppioni, redshift nel CSV (2 oggetti)
 [ok] stato e log (aap_log.txt)
 [ok] lavoro salvato con la versione 1.4 (pipeline_stato.json) ripreso
 [ok] CSV di tutte le scelte (aap_scelte.csv, 1 righe)
@@ -65,7 +66,7 @@ AUTOTEST AutoAstroPipe (AAP) 2.2 - © 2026 Edoardo Battistel
 [ok] analisi raggi X: 58800 fotoni, 73.5 al secondo
 [ok] analisi raggi X: figura con mappa del flusso e profilo
 [ok] barra dei menu: File / Opzioni / Step / Informazioni
-[ok] scelta dello step: aperte tutte le 7 sezioni
+[ok] scelta dello step: aperte tutte le 8 sezioni
 [ok] cartella madre aperta nella finestra (3 file)
 [ok] 12 anteprime tutte visibili (4 per riga)
 [ok] anteprime ingrandite: 2 per riga, si scorrono (4154 px su 699)
@@ -75,6 +76,13 @@ AUTOTEST AutoAstroPipe (AAP) 2.2 - © 2026 Edoardo Battistel
 [ok] File → Salva i progressi (con la tabella CSV delle scelte)
 [ok] scelta della cartella: librerie di sistema ripristinate per la finestra di GNOME
 [info] finestra di scelta della cartella: zenity (GNOME, ingrandibile)
+[ok] rifinitura: fondo cielo neutro (R G B 0.023 0.024 0.022; prima 0,10 0,18 0,30)
+[ok] rifinitura: grana colorata del fondo ridotta da 0.062 a 0.012
+[ok] rifinitura a tasselli identica all'immagine intera (differenza 3.1e-05)
+[ok] rifinitura: colori fedeli (Lupton), rapporto rosso/verde 1.99 · 2.04 · 1.95 dal centro al bordo (vero 2,00)
+[ok] rifinitura: centro nero di una stella riparato
+[ok] dati lineari per Lupton: fondo -0.28, rumore 1.00 σ (attesi 0 e 1)
+[ok] icona del programma inclusa
 [ok] Roman: trovati ['f158_wfi07.fits', 'f158_wfi08.fits'], saltati 2 (rampe _uncal e grism)
 [ok] Roman: .asdf (lz4 e zlib) convertiti in FITS, pixel verificati identici
 [ok] Roman: ROMAN WFI, filtro F158, λ 1.58 µm
