@@ -52,6 +52,7 @@ from tkinter import ttk, filedialog
 
 import motore_aap as M
 import rifinitura as RF
+import lingua as L
 
 NOME = M.NOME_PROGRAMMA
 TITOLO = f"{NOME} ({M.SIGLA}) {M.VERSIONE}  —  {M.COPYRIGHT}"
@@ -80,6 +81,32 @@ LATO_DETTAGLIO = 900
 METODI_STACK = {"Media pesata": "media", "Mediana": "mediana", "Massimo": "massimo"}
 GRIGLIE = {"Griglia del file di riferimento": "riferimento",
            "Mosaico di tutti i campi, orientato come le immagini": "mosaico"}
+
+
+LINGUA_FORZATA = None       # l'autotest lavora sempre in italiano
+
+
+def _traduci_dati():
+    """In inglese: etichette dei menu a tendina e descrizioni degli algoritmi tradotte
+    una volta sola (i menu a tendina usano l'etichetta per ritrovare il codice)."""
+    global MODI_MEMORIA, METODI_RIFINITURA, METODI_STACK, GRIGLIE, NOMI_BREVI_RIF
+    if L.LINGUA == "it" or getattr(_traduci_dati, "fatto", False):
+        return
+    _traduci_dati.fatto = True
+    MODI_MEMORIA = {L.tr(k): v for k, v in MODI_MEMORIA.items()}
+    METODI_RIFINITURA = {L.tr(k): v for k, v in METODI_RIFINITURA.items()}
+    METODI_STACK = {L.tr(k): v for k, v in METODI_STACK.items()}
+    GRIGLIE = {L.tr(k): v for k, v in GRIGLIE.items()}
+    NOMI_BREVI_RIF = {k: L.tr(v) for k, v in NOMI_BREVI_RIF.items()}
+    for tabella in (M.ALGORITMI_NR, M.ALGORITMI_FONDO, M.ALGORITMI_STRETCH):
+        for voce in tabella.values():
+            for campo in ("etichetta", "descrizione", "parametro"):
+                if isinstance(voce.get(campo), str):
+                    voce[campo] = L.tr(voce[campo])
+    for diz in (M.METODI_SNR, M.ANALISI):
+        for k in list(diz):
+            diz[k] = L.tr(diz[k])
+    M.LINGUA = L.LINGUA
 
 
 def carica_config():
@@ -117,6 +144,7 @@ def finestra_messaggio(widget, titolo, testo, pulsanti, tipo="info", attendi=Tru
     Restituisce il valore del pulsante premuto (None con Esc o chiudendo)."""
     padre = widget.winfo_toplevel() if widget is not None else tk._default_root
     d = tk.Toplevel(padre)
+    testo = L.tr(str(testo))
     d.title(titolo)
     d.transient(padre)
     esito = {"v": None}
@@ -821,6 +849,10 @@ class App(tk.Tk):
                     "TkCaptionFont", "TkSmallCaptionFont", "TkIconFont", "TkTooltipFont")
 
     def __init__(self):
+        # lingua: va scelta prima di creare qualsiasi finestra
+        L.imposta(LINGUA_FORZATA or carica_config().get("lingua", "it"))
+        L.installa()
+        _traduci_dati()
         super().__init__(className="AutoAstroPipe")     # nome della finestra per il dock di Ubuntu
         try:
             self._icona = tk.PhotoImage(file=str(M.percorso_dati("autoastropipe.png")))
@@ -837,7 +869,7 @@ class App(tk.Tk):
                 self.attributes("-zoomed", True)
             except tk.TclError:
                 pass
-        self.cfg = carica_config()
+        self.cfg = {k: L.adatta(v) for k, v in carica_config().items()}
         M.FORUM.update(lato=int(self.cfg.get("forum_lato", M.FORUM["lato"])), kb=int(self.cfg.get("forum_kb", M.FORUM["kb"])))
         self._caselle_formati = {}
         self.zoom = min(max(float(self.cfg.get("zoom", ZOOM_PREDEFINITO)), ZOOM_MIN), ZOOM_MAX)
@@ -1015,7 +1047,7 @@ class App(tk.Tk):
         self._sez_rgb(c)
         self._sez_rifinitura(c)
         self._sez_analisi(c)
-        self.cb_step.configure(values=[x.titolo for x in self.sezioni])
+        self.cb_step.configure(values=[L.tr(x.titolo) for x in self.sezioni])
         self._costruisci_menu()
         self.after(2000, self._aggiorna_ram)
 
@@ -1044,6 +1076,11 @@ class App(tk.Tk):
                           command=lambda: (self.chk_auto._aggiorna(), self._salva_cfg("auto", self.chk_auto.get())))
         m.add_separator()
         m.add_command(label="JPEG per forum: lato e peso massimi…", command=self._opzioni_forum)
+        ml = tk.Menu(m, tearoff=0)
+        self.var_lingua = tk.StringVar(value=L.LINGUA)
+        for codice, nome in L.LINGUE.items():
+            ml.add_radiobutton(label=nome, value=codice, variable=self.var_lingua, command=self._cambia_lingua)
+        m.add_cascade(label="Lingua / Language", menu=ml)
         mb.add_cascade(label="Opzioni", menu=m)
         m = tk.Menu(mb, tearoff=0)
         for i, sez in enumerate(self.sezioni):
@@ -1142,7 +1179,7 @@ class App(tk.Tk):
             if s is not sez:
                 s.chiudi()
         self.sezione_attiva = sez
-        self.var_step.set(sez.titolo)
+        self.var_step.set(L.tr(sez.titolo))
         self.visore.imposta_navigazione(None)
         self.visore.info("")
         al_apri()
@@ -1282,9 +1319,9 @@ class App(tk.Tk):
         s = self._nuova_sezione(c, "4. Stretching e pixel rovinati", self._apri_sez_stretch)
         b = s.corpo
         ttk.Label(b, text="Tipo di stretching:", style="Campo.TLabel").pack(anchor="w")
-        self.var_st_algo = tk.StringVar(value=self.cfg.get("st_algo_etichetta", "Tutti i tipi"))
+        self.var_st_algo = tk.StringVar(value=self.cfg.get("st_algo_etichetta", L.tr("Tutti i tipi")))
         cb = ttk.Combobox(b, textvariable=self.var_st_algo, state="readonly",
-                          values=["Tutti i tipi"] + [v["etichetta"] for v in M.ALGORITMI_STRETCH.values()])
+                          values=[L.tr("Tutti i tipi")] + [v["etichetta"] for v in M.ALGORITMI_STRETCH.values()])
         cb.pack(fill=tk.X)
         cb.bind("<<ComboboxSelected>>", lambda e: self._cambia_algo_st())
         self.ed_st = EditorValori(b, "Valori da provare:", comando=self._salva_valori_st)
@@ -1553,6 +1590,15 @@ class App(tk.Tk):
         return not esistenti or domanda(self, "Sovrascrivere?", "Esistono già:\n" + "\n".join(esistenti)
                                         + "\n\nSovrascriverli?")
 
+    def _cambia_lingua(self):
+        nuova = self.var_lingua.get()
+        if nuova == self.cfg.get("lingua", "it"):
+            return
+        self._salva_cfg("lingua", nuova)
+        avviso(self, "Lingua / Language",
+               "Riavvia AutoAstroPipe per usare la nuova lingua.\n\n"
+               "Restart AutoAstroPipe to use the new language.")
+
     def _opzioni_forum(self):
         fin = tk.Toplevel(self)
         fin.title("JPEG per forum")
@@ -1586,6 +1632,7 @@ class App(tk.Tk):
         self._nota(c, "Esempi: 1600 px e 500 kB per i forum più severi; 2048 px e 1000 kB vanno bene quasi ovunque.").pack(fill=tk.X)
 
     def scrivi(self, testo):
+        testo = L.tr(testo)
         self.log.insert(tk.END, f"{datetime.now():%H:%M:%S}  {testo}\n")
         self.log.see(tk.END)
 
@@ -2024,7 +2071,7 @@ class App(tk.Tk):
 
     def _algo_st(self):
         t = self.var_st_algo.get()
-        return None if t == "Tutti i tipi" else self._chiave(M.ALGORITMI_STRETCH, t)
+        return None if t == L.tr("Tutti i tipi") else self._chiave(M.ALGORITMI_STRETCH, t)
 
     def _cambia_algo_st(self):
         self._salva_cfg("st_algo_etichetta", self.var_st_algo.get())
@@ -3604,6 +3651,25 @@ def _prova_novita_24(cartella, v):
       f"stella vicina {info['vicine'][0]['stella']} ({info['vicine'][0]['sigla']})")
 
 
+def _prova_lingua(v):
+    """Traduzione inglese: dizionario, pezzi dentro i testi composti, figure matplotlib."""
+    import lingua_en
+    vecchia = L.LINGUA
+    L.imposta("en")
+    try:
+        prove = {"Media pesata": "Weighted mean",
+                 "Rinominati e copiati 5 file nella cartella madre": "Renamed and copied 5 files to the parent folder",
+                 "▼ 8. Analisi scientifiche   [10/10 completate]": "▼ 8. Scientific analyses   [10/10 completed]",
+                 "/home/edo/Scrivania/Astronomia/NGC_7635": "/home/edo/Scrivania/Astronomia/NGC_7635"}
+        sbagliate = [k for k, atteso in prove.items() if L.tr(k) != atteso]
+        v(not sbagliate and len(lingua_en.TRADUZIONI) > 500,
+          f"inglese: {len(lingua_en.TRADUZIONI)} testi tradotti, testi composti e percorsi corretti" +
+          (f" (sbagliate: {sbagliate})" if sbagliate else ""))
+    finally:
+        L.imposta(vecchia)
+    v(L.adatta("Weighted mean") == "Media pesata" or L.LINGUA != "it", "preferenze salvate in inglese rilette in italiano")
+
+
 def _prova_contorno(v):
     """Griglia del mosaico orientata sui dati: parallelogramma inclinato dentro un file rettangolare."""
     from astropy.wcs import WCS
@@ -3699,6 +3765,8 @@ def _prova_novita_25(cartella, v):
 
 
 def autotest():
+    global LINGUA_FORZATA
+    LINGUA_FORZATA = "it"
     import tempfile
     import shutil
     print(f"AUTOTEST {NOME} ({M.SIGLA}) {M.VERSIONE} - {M.COPYRIGHT}")
@@ -3887,6 +3955,7 @@ def autotest():
         _prova_novita_24(c24, v)
         _prova_novita_25(c24, v)
         _prova_contorno(v)
+        _prova_lingua(v)
         cr = madre / "prova_roman"          # dopo la prova della finestra: niente domande sui file .asdf
         cr.mkdir()
         _prova_roman(cr, v)

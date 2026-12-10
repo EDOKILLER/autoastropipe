@@ -10,7 +10,7 @@
 set -e
 cd "$(dirname "$(readlink -f "$0")")"
 
-for f in autoastropipe.py motore_aap.py roman_asdf.py rifinitura.py mappa_cielo.py openngc_compatto.csv autoastropipe.png; do
+for f in autoastropipe.py motore_aap.py roman_asdf.py rifinitura.py mappa_cielo.py lingua.py lingua_en.py openngc_compatto.csv autoastropipe.png; do
     [ -f "$f" ] || { echo "ERRORE: manca $f in questa cartella ($(pwd))."; exit 1; }
 done
 
@@ -99,6 +99,8 @@ pyinstaller --noconfirm --clean --onefile --windowed \
     --add-data "autoastropipe.png:." \
     --hidden-import rifinitura \
     --hidden-import mappa_cielo \
+    --hidden-import lingua \
+    --hidden-import lingua_en \
     $DATI_CIELO \
     --hidden-import matplotlib.backends.backend_tkagg \
     --hidden-import PIL._tkinter_finder \

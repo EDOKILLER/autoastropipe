@@ -16,6 +16,8 @@ if not exist motore_aap.py goto mancante
 if not exist roman_asdf.py goto mancante
 if not exist rifinitura.py goto mancante
 if not exist mappa_cielo.py goto mancante
+if not exist lingua.py goto mancante
+if not exist lingua_en.py goto mancante
 if not exist autoastropipe.ico goto mancante
 if not exist openngc_compatto.csv goto mancante
 if not exist autoastropipe.py (
@@ -98,6 +100,8 @@ pyinstaller --noconfirm --clean --onefile --windowed ^
     --add-data "autoastropipe.png;." ^
     --hidden-import rifinitura ^
     --hidden-import mappa_cielo ^
+    --hidden-import lingua ^
+    --hidden-import lingua_en ^
     --icon autoastropipe.ico ^
     --hidden-import matplotlib.backends.backend_tkagg ^
     --hidden-import PIL._tkinter_finder ^
@@ -138,7 +142,7 @@ pause
 exit /b 0
 
 :mancante
-echo ERRORE: autoastropipe.py, motore_aap.py, roman_asdf.py, rifinitura.py, mappa_cielo.py, openngc_compatto.csv, autoastropipe.png e autoastropipe.ico devono essere in questa cartella.
+echo ERRORE: autoastropipe.py, motore_aap.py, roman_asdf.py, rifinitura.py, mappa_cielo.py, lingua.py, lingua_en.py, openngc_compatto.csv, autoastropipe.png e autoastropipe.ico devono essere in questa cartella.
 pause
 exit /b 1
 

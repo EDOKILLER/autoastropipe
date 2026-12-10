@@ -1,4 +1,4 @@
-AUTOASTROPIPE (AAP) 2.5 - dall'immagine FITS grezza all'analisi scientifica
+AUTOASTROPIPE (AAP) 2.6 - dall'immagine FITS grezza all'analisi scientifica
 ==========================================================================
 © 2026 Edoardo Battistel          (fino alla versione 1.4 si chiamava "Pipeline FITS")
 
@@ -21,7 +21,7 @@ File di questa cartella
 
 Creare l'eseguibile (una volta per sistema)
 -------------------------------------------
-UBUNTU:   cd ~/Claude/Astropy/programma_autoastropipe/versione_2.5
+UBUNTU:   cd ~/Claude/Astropy/programma_autoastropipe/versione_2.6
           bash crea_eseguibile_ubuntu.sh
 WINDOWS:  installa Python da python.org ("Add python.exe to PATH"),
           poi doppio clic su crea_eseguibile_windows.bat
@@ -124,6 +124,15 @@ Oggetti con nome (analisi della sezione 8)
   profondi (XDF, HUDF, CANDELS) non ci sono oggetti NGC/IC: è normale.
   La diagnostica (--diagnostica) prova SIMBAD, NED e i dati della mappa del cielo.
 
+Novità della 2.6
+----------------
+  - Lingua inglese: menu Opzioni → «Lingua / Language» (Italiano / English),
+    poi riavvia il programma. In inglese sono tradotti finestre, menu, pulsanti,
+    messaggi, registro e tutte le scritte delle immagini delle analisi.
+    Restano in italiano i nomi dei file creati (stack_bn, analisi_...) e le
+    colonne dei CSV. File: lingua.py (meccanismo) e lingua_en.py (dizionario).
+  - Manuale aggiornato alla 2.6, in italiano e in inglese (cartella documentazione).
+
 Novità della 2.5
 ----------------
   - SPHEREx: i cubi spettrali DR1 vengono riconosciuti anche quando contengono
@@ -215,9 +224,9 @@ semplicemente aprendo la loro cartella.
 
 Autore e firma
 --------------
-  Il titolo della finestra riporta «AutoAstroPipe (AAP) 2.5 — © 2026 Edoardo Battistel».
+  Il titolo della finestra riporta «AutoAstroPipe (AAP) 2.6 — © 2026 Edoardo Battistel».
   I FITS salvati hanno nell'intestazione AUTHOR = Edoardo Battistel e
-  CREATOR = AutoAstroPipe 2.5. Con "Firma © sulle immagini salvate" (menu
+  CREATOR = AutoAstroPipe 2.6. Con "Firma © sulle immagini salvate" (menu
   Opzioni, attiva di base) le immagini hanno la scritta «© Edoardo Battistel».
 
 Preferenze: ~/.autoastropipe.json      Errori dell'eseguibile: ~/.autoastropipe.log

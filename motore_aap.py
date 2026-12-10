@@ -39,7 +39,8 @@ from scipy import ndimage as ndi
 NOME_PROGRAMMA = "AutoAstroPipe"
 SIGLA = "AAP"
 AUTORE = "Edoardo Battistel"
-VERSIONE = "2.5"
+VERSIONE = "2.6"
+LINGUA = "it"          # impostata dal programma (lingua.py): serve alla mappa del cielo
 ANNO = "2026"
 COPYRIGHT = f"© {ANNO} {AUTORE}"
 FIRMA = f"© {AUTORE}"
@@ -3041,7 +3042,7 @@ def analisi_cielo(d, w, log=None, nome=None, cartella=None):
         if nome is None:
             nome = (scelto or (ogg[0] if ogg else {})).get("nome", "")
     dati = MC.carica_dati(log=log)
-    fig, info = MC.disegna_mappa(dati, ra, de, contorno, nome)
+    fig, info = MC.disegna_mappa(dati, ra, de, contorno, nome, lingua=LINGUA)
     from astropy.coordinates import Angle
     import astropy.units as u
     lato = scala_pixel_deg(w) * 60 * max(nx, ny)

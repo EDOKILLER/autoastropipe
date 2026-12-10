@@ -1,4 +1,4 @@
-AUTOTEST AutoAstroPipe (AAP) 2.5 - © 2026 Edoardo Battistel
+AUTOTEST AutoAstroPipe (AAP) 2.6 - © 2026 Edoardo Battistel
 [ok] nomi dai filtri: ['f090.fits', 'f200a.fits', 'f200b.fits']
 [ok] copia verificata, originali e cartelle vuote cancellati
 [ok] filtro F090W, λ 0.9 µm, WCS
@@ -7,9 +7,9 @@ AUTOTEST AutoAstroPipe (AAP) 2.5 - © 2026 Edoardo Battistel
 [ok] riduzione rumore 'gaussiano' (0.1 s), SNR 47.5 -> 244.4
 [ok] riduzione rumore 'mediano' (0.1 s), SNR 47.5 -> 299.2
 [ok] riduzione rumore 'box' (0.1 s), SNR 47.5 -> 283.8
-[ok] riduzione rumore 'wavelet' (0.5 s), SNR 47.5 -> 127.4
+[ok] riduzione rumore 'wavelet' (0.7 s), SNR 47.5 -> 127.4
 [ok] riduzione rumore 'tv' (0.1 s), SNR 47.5 -> 259.4
-[ok] riduzione rumore 'nlmeans' (0.2 s), SNR 47.5 -> 314.0
+[ok] riduzione rumore 'nlmeans' (0.3 s), SNR 47.5 -> 314.0
 [ok] fondo 'mediana' mediana 12.42
 [ok] fondo 'sextractor' mediana 12.17
 [ok] fondo 'mmm' mediana 12.06
@@ -115,6 +115,8 @@ AUTOTEST AutoAstroPipe (AAP) 2.5 - © 2026 Edoardo Battistel
 [ok] griglia orientata sui dati: 351×111 invece di 409×409
 [ok] nome dell'oggetto dal nome della cartella
 [ok] stessa griglia riconosciuta (e spostamento di 1 pixel no)
+[ok] inglese: 640 testi tradotti, testi composti e percorsi corretti
+[ok] preferenze salvate in inglese rilette in italiano
 [ok] Roman: trovati ['f158_wfi07.fits', 'f158_wfi08.fits'], saltati 2 (rampe _uncal e grism)
 [ok] Roman: .asdf (lz4 e zlib) convertiti in FITS, pixel verificati identici
 [ok] Roman: ROMAN WFI, filtro F158, λ 1.58 µm
