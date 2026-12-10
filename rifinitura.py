@@ -33,7 +33,7 @@ import numpy as np
 from scipy import ndimage as ndi
 
 PARAMETRI_PREDEFINITI = {
-    "metodo": "lupton",        # "lupton" (colori fedeli) o "classico" (stretching per filtro, sezione 6)
+    "metodo": "lupton",        # lupton / stf / trilogy / asinh_canali (dati lineari) o classico (sezione 6)
     "q": 8.0,                  # Lupton: morbidezza dello stretching asinh
     "bianco": 1.0,             # Lupton: moltiplica il livello che diventa bianco (1 = automatico)
     "nero": 0.0,               # Lupton: punto del nero, in unità di rumore (σ)
@@ -62,6 +62,9 @@ ETICHETTE = {
 }
 
 PESI_Y = np.array([0.299, 0.587, 0.114], dtype=np.float32)
+
+# Metodi che partono dai dati lineari (in unità di rumore σ di ogni filtro)
+LINEARI = ("lupton", "stf", "trilogy", "asinh_canali")
 
 
 def margine(p):
@@ -133,6 +136,85 @@ def lupton(rgb_lineare, q, bianco_assoluto, nero=0.0):
         massimo = np.nanmax(out, axis=-1)
         out = np.where((massimo > 1)[..., None], out / np.where(massimo > 1, massimo, 1)[..., None], out)
     return out.astype(np.float32)
+
+
+def livelli_canali(rgb_lineare, nero=0.0):
+    """Per i metodi «per canale»: fondo (mediana), rumore (MAD) e bianco (99,8°
+    percentile) di ciascun canale, misurati sull'anteprima intera."""
+    out = {"mediana": [], "rumore": [], "bianco": []}
+    for c in range(3):
+        v = np.asarray(rgb_lineare[..., c], dtype=np.float64) - nero
+        v = v[np.isfinite(v)]
+        if v.size < 100:
+            out["mediana"].append(0.0); out["rumore"].append(1.0); out["bianco"].append(100.0)
+            continue
+        med = float(np.median(v))
+        mad = float(np.median(np.abs(v - med))) * 1.4826
+        out["mediana"].append(med)
+        out["rumore"].append(max(mad, 1e-6))
+        out["bianco"].append(max(float(np.percentile(v, 99.8)), med + 5 * max(mad, 1e-6)))
+    return out
+
+
+def _mtf(m, x):
+    """Funzione dei mezzitoni di PixInsight: mtf(m, m) = 0,5."""
+    return ((m - 1) * x) / ((2 * m - 1) * x - m)
+
+
+def stf_per_canale(rgb_lineare, liv, nero=0.0, luminosita=1.0, obiettivo=0.25):
+    """Come lo «Screen Transfer Function» automatico di PixInsight, separato per canale:
+    nero a mediana − 2,8·rumore, bianco al 99,8° percentile, mezzitoni scelti in modo
+    che il fondo cielo vada a 'obiettivo'. Ogni filtro viene tirato per conto suo:
+    fondo neutro e colori molto marcati anche con filtri di luminosità diversissima (WISE)."""
+    out = np.empty(rgb_lineare.shape, dtype=np.float32)
+    for c in range(3):
+        x = np.asarray(rgb_lineare[..., c], dtype=np.float32) - nero
+        med, rum = liv["mediana"][c], liv["rumore"][c]
+        c0 = med - 2.8 * rum
+        bianco = c0 + (liv["bianco"][c] - c0) / max(luminosita, 1e-3)
+        xn = np.clip((x - c0) / max(bianco - c0, 1e-9), 0, 1)
+        xm = min(max((med - c0) / max(bianco - c0, 1e-9), 1e-6), 0.999)
+        y = obiettivo
+        m = xm * (y - 1) / (2 * xm * y - xm - y)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            out[..., c] = np.clip(_mtf(m, xn), 0, 1)
+    return out
+
+
+def trilogy_per_canale(rgb_lineare, liv, nero=0.0, luminosita=1.0, q=8.0):
+    """Scala logaritmica di Trilogy (Dan Coe): y = log10(k·u + 1) / log10(k + 1),
+    u = (x − fondo)/(bianco − fondo); k scelto perché il rumore (1σ sopra il fondo)
+    arrivi al livello 0,02·Q (Q = 8 → 0,16). Immagini morbide, molto dettaglio nel debole."""
+    out = np.empty(rgb_lineare.shape, dtype=np.float32)
+    livello = min(max(0.02 * float(q), 0.02), 0.6)
+    for c in range(3):
+        x = np.asarray(rgb_lineare[..., c], dtype=np.float32) - nero
+        x0, rum = liv["mediana"][c], liv["rumore"][c]
+        x1 = x0 + (liv["bianco"][c] - x0) / max(luminosita, 1e-3)
+        u_r = rum / max(x1 - x0, 1e-9)
+        a, b = -3.0, 12.0                    # ricerca di k su scala logaritmica
+        for _ in range(60):
+            k = 10 ** ((a + b) / 2)
+            if math.log10(k * u_r + 1) / math.log10(k + 1) < livello:
+                a = (a + b) / 2
+            else:
+                b = (a + b) / 2
+        k = 10 ** ((a + b) / 2)
+        u = np.clip((x - x0) / max(x1 - x0, 1e-9), 0, None)
+        out[..., c] = np.clip(np.log10(k * u + 1) / math.log10(k + 1), 0, 1)
+    return out
+
+
+def asinh_per_canale(rgb_lineare, liv, nero=0.0, luminosita=1.0, q=8.0):
+    """asinh come Lupton ma con il bianco di ciascun canale: i filtri deboli
+    vengono rinforzati, i colori sono più accesi e meno «fedeli»."""
+    out = np.empty(rgb_lineare.shape, dtype=np.float32)
+    q = max(float(q), 1e-3)
+    for c in range(3):
+        x = np.asarray(rgb_lineare[..., c], dtype=np.float32) - nero - liv["mediana"][c]
+        s = max((liv["bianco"][c] - liv["mediana"][c]) / max(luminosita, 1e-3), 1e-6)
+        out[..., c] = np.clip(np.arcsinh(q * np.clip(x, 0, None) / s) / math.asinh(q), 0, 1)
+    return out
 
 
 def bianco_automatico(rgb_lineare, nero=0.0):
@@ -312,10 +394,20 @@ def immagine_base(piani, pesi, p, bianco_assoluto=None, scala=1.0):
     if p.get("centri", True):
         piani = [ripara_centri(a, scala=scala) for a in piani]
     rgb = canali_pesati(piani, pesi)
-    if p.get("metodo") == "lupton":
-        nero = float(p.get("nero", 0.0))
+    metodo = p.get("metodo")
+    nero = float(p.get("nero", 0.0))
+    if metodo == "lupton":
         s = (bianco_assoluto if bianco_assoluto else bianco_automatico(rgb, nero)) / max(float(p.get("bianco", 1.0)), 1e-3)
         rgb = lupton(rgb, p.get("q", 8.0), s, nero)
+    elif metodo in LINEARI:
+        liv = bianco_assoluto if isinstance(bianco_assoluto, dict) else livelli_canali(rgb, nero)
+        lum = float(p.get("bianco", 1.0))
+        if metodo == "stf":
+            rgb = stf_per_canale(rgb, liv, nero, lum)
+        elif metodo == "trilogy":
+            rgb = trilogy_per_canale(rgb, liv, nero, lum, p.get("q", 8.0))
+        else:
+            rgb = asinh_per_canale(rgb, liv, nero, lum, p.get("q", 8.0))
     return rgb
 
 
@@ -342,9 +434,10 @@ def prepara_statistiche(piani_anteprima, pesi, p, scala):
     sull'anteprima intera."""
     base = immagine_base(piani_anteprima, pesi, dict(p, centri=False), scala=scala)
     bianco = None
-    if p.get("metodo") == "lupton":
+    if p.get("metodo") in LINEARI:
         lin = canali_pesati(piani_anteprima, pesi)
-        bianco = bianco_automatico(lin, float(p.get("nero", 0.0)))
+        nero = float(p.get("nero", 0.0))
+        bianco = bianco_automatico(lin, nero) if p.get("metodo") == "lupton" else livelli_canali(lin, nero)
         base = immagine_base(piani_anteprima, pesi, dict(p, centri=False), bianco, scala)
     return {"bianco_lupton": bianco, "canali": statistiche(base)}
 

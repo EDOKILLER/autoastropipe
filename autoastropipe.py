@@ -63,7 +63,13 @@ ZOOM_MIN, ZOOM_MAX, ZOOM_PASSO = 0.8, 2.8, 0.1
 MAX_LATO_PANNELLO = 1400
 MODI_MEMORIA = {"Ibrida (consigliata)": "ibrido", "Solo RAM (più veloce)": "ram",
                 "Solo disco (poca RAM)": "disco"}
-METODI_RIFINITURA = {"Colori fedeli (Lupton, consigliato)": "lupton", "Classico (come la sezione 6)": "classico"}
+METODI_RIFINITURA = {"Colori fedeli (Lupton, consigliato)": "lupton",
+                     "Automatico per canale (come lo STF di PixInsight)": "stf",
+                     "Logaritmico morbido (Trilogy di Dan Coe)": "trilogy",
+                     "Asinh per canale (colori accesi)": "asinh_canali",
+                     "Classico (come la sezione 6)": "classico"}
+NOMI_BREVI_RIF = {"lupton": "Lupton", "stf": "STF per canale", "trilogy": "Trilogy", "asinh_canali": "asinh per canale",
+                  "classico": "classico"}
 BARRE_RIFINITURA = (  # chiave, minimo, massimo, passo, solo per Lupton
     ("q", 1, 30, 0.5, True), ("bianco", 0.2, 5, 0.05, True), ("nero", -3, 10, 0.1, True),
     ("piedistallo", 0, 0.2, 0.005, False), ("rumore_colore", 0, 10, 0.5, False), ("rumore_luce", 0, 1, 0.05, False),
@@ -768,6 +774,17 @@ class Visore(ttk.Frame):
 
     def rettangolo(self, img, titolo, estensione, zone, al_disegno):
         from matplotlib.widgets import RectangleSelector
+        # con «Sposta» o «Zoom» attivi la barra di matplotlib blocca i clic e il
+        # rettangolo non si riesce a disegnare: si spengono prima
+        m = self.modo_strumento()
+        if m == "ZOOM":
+            self.toolbar.zoom()
+        elif m == "PAN":
+            self.toolbar.pan()
+        try:
+            self._aggiorna_strumenti()
+        except Exception:
+            pass
         ax = self.immagine(img, titolo, estensione=estensione, zone=zone)
         self.clic = None
 
@@ -1303,7 +1320,7 @@ class App(tk.Tk):
         self.var_griglia = tk.StringVar(value=g if g in GRIGLIE else list(GRIGLIE)[0])
         cb = ttk.Combobox(b, textvariable=self.var_griglia, values=list(GRIGLIE), state="readonly")
         cb.pack(fill=tk.X)
-        cb.bind("<<ComboboxSelected>>", lambda e: self._stima_griglia())
+        cb.bind("<<ComboboxSelected>>", lambda e: (setattr(self, "_griglia_utente", True), self._stima_griglia()))
         ttk.Label(b, text="File di riferimento:", style="Campo.TLabel").pack(anchor="w", pady=(6, 0))
         self.var_rif = tk.StringVar()
         self.cb_rif = ttk.Combobox(b, textvariable=self.var_rif, state="readonly")
@@ -1324,6 +1341,14 @@ class App(tk.Tk):
         ttk.Label(b, text="Come combinare i filtri:", style="Campo.TLabel").pack(anchor="w", pady=(6, 0))
         self.var_metodo = tk.StringVar(value=self.cfg.get("metodo", "Media pesata"))
         ttk.Combobox(b, textvariable=self.var_metodo, values=list(METODI_STACK), state="readonly").pack(fill=tk.X)
+        self.chk_uniforma = CasellaGrande(b, "Uniforma la luminosità dei file prima di unirli",
+                                          self.cfg.get("uniforma", False),
+                                          lambda v: self._salva_cfg("uniforma", v))
+        self.chk_uniforma.pack(fill=tk.X, pady=(4, 0))
+        self._nota(b, "Porta fondo cielo e parti brillanti di tutti i filtri agli stessi livelli: utile quando "
+                      "un filtro è molto più chiaro o scuro degli altri (missioni diverse, infrarosso). "
+                      "Il file di riferimento sceglie solo la griglia (dimensione dei pixel, orientamento, "
+                      "campo), non la luminosità.").pack(fill=tk.X)
         ttk.Label(b, text="Peso di ogni filtro (media pesata):", style="Campo.TLabel").pack(anchor="w", pady=(6, 0))
         self.fr_pesi = ttk.Frame(b)
         self.fr_pesi.pack(fill=tk.X)
@@ -1335,12 +1360,16 @@ class App(tk.Tk):
         self.chk_quadrato = CasellaGrande(rt, "Ritaglio quadrato", self.cfg.get("quadrato", False),
                                           lambda v: self._salva_cfg("quadrato", v))
         self.chk_quadrato.pack(fill=tk.X, pady=(4, 0))
-        ttk.Button(rt, text="🪄  Ritaglio automatico: togli i bordi senza dati",
+        ttk.Button(rt, text="🪄  Ritaglio automatico: solo la zona piena (tutti i filtri)",
                    command=self._ritaglio_auto).pack(fill=tk.X, pady=(4, 0))
+        ttk.Button(rt, text="🪄  Ritaglio automatico: tieni tutti i dati, togli solo il vuoto esterno",
+                   command=lambda: self._ritaglio_auto(tutti=True)).pack(fill=tk.X, pady=(4, 0))
         ttk.Button(rt, text="↺  Annulla il ritaglio (immagine intera)", command=self._annulla_ritaglio).pack(fill=tk.X, pady=(4, 0))
         self.lbl_ritaglio = self._nota(rt, "Nessun ritaglio: si salva l'immagine intera.")
         self.lbl_ritaglio.pack(fill=tk.X)
-        self._nota(rt, "Il ritaglio automatico tiene il rettangolo più grande in cui TUTTI i filtri hanno dati. "
+        self._nota(rt, "«Solo la zona piena» tiene il rettangolo più grande in cui TUTTI i filtri hanno dati: "
+                       "con campi irregolari (a scalini, triangolari) può tagliare molto. «Tieni tutti i dati» "
+                       "toglie solo le righe e colonne esterne completamente vuote. "
                        "Il ritaglio vale anche per l'RGB e per le analisi; le coordinate WCS dei FITS "
                        "salvati vengono aggiornate automaticamente.").pack(fill=tk.X)
         self._scelta_formati(b, "formati_bn", ["FITS", self.cfg.get("formato", "TIFF 16 bit")])
@@ -1694,6 +1723,7 @@ class App(tk.Tk):
         self.risultati_analisi = []
         self.indice_analisi = 0
         self._rif_utente = False
+        self._griglia_utente = False
         for fr in (self.fr_rgb, self.fr_pesi):
             for w in fr.winfo_children():
                 w.destroy()
@@ -1719,6 +1749,14 @@ class App(tk.Tk):
                        f"Ho trovato {len(roman)} file .asdf del Roman Space Telescope non ancora convertiti.\n\n"
                        f"Il programma lavora sui FITS: vuoi convertirli ora in FITS nella cartella madre "
                        f"(con le coordinate WCS)?", si="Converti", no="Non ora"):
+                self._rinomina()
+        elif M.cubi_da_dividere(p):
+            cubi = M.cubi_da_dividere(p)
+            if domanda(self, "Cubi spettrali (SPHEREx)",
+                       f"Ho trovato {len(cubi)} cubo/i spettrale/i ({', '.join(c.name for c in cubi[:3])}"
+                       f"{'…' if len(cubi) > 3 else ''}).\n\nNon sono immagini: vanno divisi in 6 bande "
+                       f"(rivelatori D1-D6), che poi vengono rinominate e copiate nella cartella madre. "
+                       f"Procedo?", si="Dividi", no="Non ora"):
                 self._rinomina()
         elif not self.nomi:
             sotto = [x for x in p.rglob("*") if x.is_file() and M.e_fits(x) and x.parent != p]
@@ -2307,6 +2345,18 @@ class App(tk.Tk):
         inc = [n for n in self.inclusi() if self.immagine(n).wcs is not None]
         if inc and not getattr(self, "_rif_utente", False):
             self.var_rif.set(min(inc, key=lambda n: M.scala_pixel_deg(self.immagine(n).wcs)))
+        # file tutti sulla stessa identica griglia (es. bande SPHEREx, mosaici dello stesso
+        # campo): la griglia del file di riferimento non ha angoli neri e non serve riproiettare
+        if (len(inc) > 1 and not getattr(self, "_griglia_utente", False)
+                and GRIGLIE.get(self.var_griglia.get()) != "riferimento"):
+            try:
+                uguale = M.stessa_griglia([self.immagine(n) for n in inc])
+            except Exception:
+                uguale = False
+            if uguale:
+                self.var_griglia.set(next(k for k, v in GRIGLIE.items() if v == "riferimento"))
+                self.scrivi("Tutti i file hanno la stessa griglia di pixel: scelta in automatico la «Griglia del "
+                            "file di riferimento» (immagine piena, senza angoli neri)")
         self._stima_griglia()
         self._aggiorna_lbl_ritaglio()
         if self.stack is not None:
@@ -2402,6 +2452,7 @@ class App(tk.Tk):
         pesi = [self.num_pesi[n].get() if n in self.num_pesi else 1.0 for n in nomi]
         metodo = METODI_STACK.get(self.var_metodo.get(), "media")
         self._salva_cfg("metodo", self.var_metodo.get())
+        uniforma = self.chk_uniforma.get()
         self.stato.imposta_globale("pesi_stack", dict(zip(nomi, pesi)))
 
         def lavoro(log, prog):
@@ -2411,14 +2462,14 @@ class App(tk.Tk):
                 self.pipe.mem.libera(self.stack[0])
             dst = self.pipe.mem.alloca("stack_bn", shape)
             M.combina_bn([self.riproiettate[n][1] for n in nomi], pesi, metodo, dst,
-                         lambda k, t: prog("Combinazione", k, t))
+                         lambda k, t: prog("Combinazione", k, t), uniforma=uniforma)
             return dst, w, M.anteprima(dst)
 
         def fatto(r):
             dst, w, ant = r
             self.stack = (dst, w)
             self._stack_ant = ant
-            self.stato.imposta_globale("stack", {"file": nomi, "pesi": pesi, "metodo": metodo,
+            self.stato.imposta_globale("stack", {"file": nomi, "pesi": pesi, "metodo": metodo, "uniforma": uniforma,
                                                  "griglia": self.var_griglia.get(), "riferimento": self.var_rif.get(),
                                                  "riduzione": self.num_rid.get(),
                                                  "dimensione": f"{dst.shape[1]}x{dst.shape[0]}"},
@@ -2486,7 +2537,7 @@ class App(tk.Tk):
             y0, y1, x0, x1 = cy - lato // 2, cy - lato // 2 + lato, cx - lato // 2, cx - lato // 2 + lato
         self._imposta_ritaglio([y0, y1, x0, x1], "disegnato" + (" (quadrato)" if self.chk_quadrato.get() else ""))
 
-    def _ritaglio_auto(self):
+    def _ritaglio_auto(self, tutti=False):
         if self.stack is None:
             avviso(self, "Ritaglio", "Crea prima lo stack.")
             return
@@ -2497,7 +2548,7 @@ class App(tk.Tk):
         quadrato = self.chk_quadrato.get()
 
         def lavoro(log, prog):
-            box = M.ritaglio_automatico(arrays)
+            box = M.riquadro_tutti_i_dati(arrays) if tutti else M.ritaglio_automatico(arrays)
             if box and quadrato:
                 y0, y1, x0, x1 = box
                 lato = min(y1 - y0, x1 - x0)
@@ -2509,7 +2560,8 @@ class App(tk.Tk):
             if not box:
                 avviso(self, "Ritaglio", "Non ho trovato una zona in cui tutti i filtri hanno dati.")
                 return
-            self._imposta_ritaglio(box, "automatico" + (" (quadrato)" if quadrato else ""))
+            self._imposta_ritaglio(box, ("automatico, tutti i dati" if tutti else "automatico, zona piena")
+                                   + (" (quadrato)" if quadrato else ""))
 
         self.esegui("Ricerca della zona con i dati di tutti i filtri", lavoro, fatto)
 
@@ -2745,7 +2797,7 @@ class App(tk.Tk):
         return p
 
     def _stato_barre_lupton(self):
-        lupton = METODI_RIFINITURA.get(self.var_rif_metodo.get()) == "lupton"
+        lupton = METODI_RIFINITURA.get(self.var_rif_metodo.get()) in RF.LINEARI
         for sc in self._righe_lupton:
             sc.configure(state=tk.NORMAL if lupton else tk.DISABLED)
 
@@ -2760,7 +2812,8 @@ class App(tk.Tk):
         self._stato_barre_lupton()
         p = self._parametri_rif()
         self._salva_cfg("rifinitura", p)
-        if metodo and self.rif_ant is not None and self.rif_ant["metodo"] != p["metodo"]:
+        if (metodo and self.rif_ant is not None
+                and (self.rif_ant["metodo"] in RF.LINEARI) != (p["metodo"] in RF.LINEARI)):
             self._prepara_rifinitura()
             return
         self._aggiorna_rif()
@@ -2774,7 +2827,7 @@ class App(tk.Tk):
                                                 "'Prepara la rifinitura'.")
 
     def _sorgente_rif(self, metodo):
-        return self.riproiettate_lin if metodo == "lupton" else self.riproiettate
+        return self.riproiettate_lin if metodo in RF.LINEARI else self.riproiettate
 
     def _prepara_rifinitura(self):
         if not self.rgb_anteprime or self.griglia_stack is None:
@@ -2785,8 +2838,8 @@ class App(tk.Tk):
         p = self._parametri_rif()
 
         def lavoro(log, prog):
-            if p["metodo"] == "lupton":
-                log("Colori fedeli: preparo i dati lineari di ogni filtro (la prima volta richiede un po' di tempo)")
+            if p["metodo"] in RF.LINEARI:
+                log("Preparo i dati lineari di ogni filtro (la prima volta richiede un po' di tempo)")
                 self._prepara_riproiezioni(nomi, log, prog, lineare=True)
             sorgente = self._sorgente_rif(p["metodo"])
             ant = [M.anteprima(sorgente[n][1], 1400) for n in nomi]
@@ -2826,7 +2879,7 @@ class App(tk.Tk):
         self._rif_timer = None
         ricrea, self._rif_ricrea = self._rif_ricrea, False
         p = self._parametri_rif()
-        if self.rif_ant["metodo"] != p["metodo"]:
+        if (self.rif_ant["metodo"] in RF.LINEARI) != (p["metodo"] in RF.LINEARI):
             return
         pc = self._pesi_correnti()
         nomi = self.rif_ant["nomi"]
@@ -2893,7 +2946,7 @@ class App(tk.Tk):
             avviso(self, "Rifinitura", "Premi prima 'Prepara la rifinitura'.")
             return
         p = self._parametri_rif()
-        if self.rif_ant["metodo"] != p["metodo"]:
+        if (self.rif_ant["metodo"] in RF.LINEARI) != (p["metodo"] in RF.LINEARI):
             self._prepara_rifinitura()
             return
         formati = self._formati_scelti("formati_rif")
@@ -2917,11 +2970,11 @@ class App(tk.Tk):
 
         def lavoro(log, prog):
             rgb = self.pipe.mem.alloca("rifinito", (ny, nx, 3))
-            log(f"Rifinitura a piena risoluzione {nx}×{ny} ({'colori fedeli' if p['metodo'] == 'lupton' else 'classica'})")
+            log(f"Rifinitura a piena risoluzione {nx}×{ny} ({NOMI_BREVI_RIF.get(p['metodo'], p['metodo'])})")
             RF.rifinisci_a_tasselli(lambda a, b, c, d: [np.asarray(sorgente[n][1][ry0 + a:ry0 + b, rx0 + c:rx0 + d],
                                                                    dtype=np.float32) for n in nomi],
                                     (ny, nx), pesi, p, stat, rgb, progresso=lambda k, t: prog("Rifinitura", k, t))
-            storia = ["Stack RGB rifinito (" + ("Lupton" if p["metodo"] == "lupton" else "classico") + ")"]
+            storia = ["Stack RGB rifinito (" + NOMI_BREVI_RIF.get(p["metodo"], p["metodo"]) + ")"]
             storia += [f"{n}: R {q[0]} G {q[1]} B {q[2]}" for n, q in zip(nomi, pesi)]
             storia += [f"{k} = {v}" for k, v in p.items()]
             fatti = self._scrivi_formati_rgb(rgb, w, percorsi, storia, log, "FITS (cubo a 3 piani)")
@@ -2975,7 +3028,7 @@ class App(tk.Tk):
                     elif k == "raggi_x":
                         fig, righe = M.analisi_raggi_x(immagini_x, log=log)
                     elif k == "cielo":
-                        fig, righe = M.analisi_cielo(d, w, log=log)
+                        fig, righe = M.analisi_cielo(d, w, log=log, cartella=self.madre)
                     else:
                         fig, righe = M.FUNZIONI_ANALISI[k](d, w)
                     salvati = [M.salva_figura(fig, self.madre / f"analisi_{k}", fmt, firma=self.var_firma.get())
@@ -3455,7 +3508,10 @@ def _prova_novita_24(cartella, v):
     tab = fits.BinTableHDU.from_columns([fits.Column(name="WAVELENGTHS", format="102E", dim="(102)",
                                                      array=lam[None, :].astype(np.float32))], name="WCS-WAVE")
     fits.HDUList([fits.PrimaryHDU(header=hc0), fits.ImageHDU(cubo, hc, name="IMAGE"),
-                  fits.ImageHDU(np.ones((102, 64, 64), np.int32), name="NHITS"), tab]).writeto(
+                  fits.ImageHDU(np.ones((102, 64, 64), np.int32), name="NHITS"),
+                  fits.BinTableHDU.from_columns([fits.Column(name="CHANNEL", format="J", array=np.arange(102)),
+                                                 fits.Column(name="LAMBDA", format="E", array=lam.astype(np.float32))],
+                                                name="SPECTRAL_CHANNELS"), tab]).writeto(
         cs / "SPHEREX" / "Npix3577_cube.fits")
     trovati = M.trova_fits_da_rinominare(cs, log=lambda m: None)
     nomi = sorted(t["nuovo_nome"] for t in trovati)
@@ -3467,6 +3523,15 @@ def _prova_novita_24(cartella, v):
       f"SPHEREx D4: valore {med:.2f} (atteso 31), {im.lambda_um} µm, coordinate HEALPix")
     im.chiudi()
     v(len(M.trova_fits_da_rinominare(cs, log=lambda m: None)) == 6, "SPHEREx: bande già ricavate riusate")
+    # cubo direttamente nella cartella madre (come NGC_7635/SPHEREX_DR1_CUBE)
+    cm = cartella / "madre_cubo"
+    cm.mkdir()
+    import shutil as _sh
+    _sh.copy2(cs / "SPHEREX" / "Npix3577_cube.fits", cm / "Npix3577_cube.fits")
+    v(M.elenca_file_pipeline(cm) == [] and len(M.cubi_da_dividere(cm)) == 1, "SPHEREx: cubo nella madre non preso per un'immagine")
+    trovati = M.trova_fits_da_rinominare(cm, log=lambda m: None)
+    v(sorted(t["nuovo_nome"] for t in trovati) == [f"spherex_d{k}.fits" for k in range(1, 7)],
+      "SPHEREx: cubo nella madre diviso in 6 bande")
     # Pan-STARRS: luptitudini -> flusso
     y, x = np.mgrid[0:120, 0:120]
     flusso = (5.0 + 300.0 * np.exp(-((x - 60) ** 2 + (y - 60) ** 2) / 50.0)).astype(np.float32)
@@ -3537,6 +3602,100 @@ def _prova_novita_24(cartella, v):
     v(info["abbreviazione"] == "Peg" and info["costellazione"] == "Pegaso" and q.stat().st_size > 20000
       and info["vicine"][0]["stella"] == "Markab", f"mappa della posizione nel cielo: {info['costellazione']}, "
       f"stella vicina {info['vicine'][0]['stella']} ({info['vicine'][0]['sigla']})")
+
+
+def _prova_contorno(v):
+    """Griglia del mosaico orientata sui dati: parallelogramma inclinato dentro un file rettangolare."""
+    from astropy.wcs import WCS
+
+    class Finta:
+        pass
+    img = Finta()
+    w = WCS(naxis=2)
+    w.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    w.wcs.crval = [350.0, 61.0]
+    w.wcs.crpix = [200.5, 200.5]
+    w.wcs.cdelt = [-0.001, 0.001]
+    w.wcs.set()
+    d = np.full((400, 400), np.nan, np.float32)
+    yy, xx = np.mgrid[:400, :400]
+    u = (xx - 200) * math.cos(0.5) + (yy - 200) * math.sin(0.5)
+    t = -(xx - 200) * math.sin(0.5) + (yy - 200) * math.cos(0.5)
+    d[(abs(u) < 170) & (abs(t) < 50)] = 1.0              # striscia ruotata di ~29°
+    img.wcs, img.shape = w, d.shape
+    img.ridotta_valida = lambda f: M.immagine_ridotta(d, f, zeri_nan=False)
+    w_ang, sh_ang = M.griglia_mosaico([type("A", (), {"wcs": w, "shape": d.shape,
+                                                      "ridotta_valida": lambda self, f: np.ones((2, 2))})()])
+    w_dat, sh_dat = M.griglia_mosaico([img])
+    v(sh_dat[0] * sh_dat[1] < 0.5 * sh_ang[0] * sh_ang[1],
+      f"griglia orientata sui dati: {sh_dat[1]}×{sh_dat[0]} invece di {sh_ang[1]}×{sh_ang[0]}")
+    w2 = w.deepcopy()
+    w2.wcs.crpix = [201.5, 200.5]
+    A = type("A", (), {})
+    i1, i2, i3 = A(), A(), A()
+    i1.wcs, i1.shape = w, (400, 400)
+    i2.wcs, i2.shape = w.deepcopy(), (400, 400)
+    i3.wcs, i3.shape = w2, (400, 400)
+    v(M.nome_da_cartella("/home/edo/Astronomia/NGC_7635/SPHEREX_DR1_CUBE") == "NGC 7635"
+      and M.nome_da_cartella("/x/Mosaico_M31") == "M 31" and M.nome_da_cartella("/x/ic-1396") == "IC 1396"
+      and M.nome_da_cartella("/x/Mosaico_XDF") is None, "nome dell'oggetto dal nome della cartella")
+    v(M.stessa_griglia([i1, i2]) and not M.stessa_griglia([i1, i3]),
+      "stessa griglia riconosciuta (e spostamento di 1 pixel no)")
+
+
+def _prova_novita_25(cartella, v):
+    """2.5: luminosità uniforme nello stack B/N, nuovi metodi di colore della rifinitura,
+    ritaglio automatico dei mosaici con grandi bordi vuoti."""
+    from astropy.io import fits
+    from astropy.wcs import WCS
+    w0 = WCS(naxis=2)
+    w0.wcs.ctype = ["GLON-CAR", "GLAT-CAR"]
+    w0.wcs.crval = [111.0, 1.45]
+    w0.wcs.crpix = [150.5, 200.5]
+    w0.wcs.cdelt = [-0.001, 0.001]
+    d = np.full((400, 300), np.nan, np.float32)
+    d[300:380, 200:290] = 5.0
+    d[340, 250] = 99.0
+    p = cartella / "mosaico_vuoto.fits"
+    fits.PrimaryHDU(d, w0.to_header()).writeto(p, overwrite=True)
+    im = M.ImmagineFITS(p)
+    yy, xx = np.argwhere(np.asarray(im.dati) == 99.0)[0]
+    l_rit = im.wcs.wcs_pix2world([[xx, yy]], 0)[0]
+    l_int = w0.wcs_pix2world([[250, 340]], 0)[0]
+    v(im.riquadro is not None and im.shape[0] < 150 and im.shape[1] < 150 and np.allclose(l_rit, l_int),
+      f"mosaico con bordi vuoti ritagliato ai dati: {im.shape_intera} -> {im.shape}, coordinate invariate")
+    im.chiudi()
+    # ritaglio «tutti i dati» su un campo triangolare (a scalini)
+    tri = np.full((300, 200), np.nan, np.float32)
+    for yy in range(40, 280):
+        tri[yy, 200 - (yy - 40) * 150 // 240 - 10:190] = 1.0
+    box_piena = M.ritaglio_automatico([tri])
+    box_tutti = M.riquadro_tutti_i_dati([tri])
+    area = lambda b: (b[1] - b[0]) * (b[3] - b[2])
+    v(box_tutti is not None and box_tutti[0] <= 45 and box_tutti[1] >= 280 and box_tutti[3] >= 190
+      and area(box_tutti) > area(box_piena),
+      f"ritaglio «tutti i dati» su campo triangolare: {box_tutti} (zona piena {box_piena})")
+    rng = np.random.default_rng(11)
+    a1 = rng.normal(0.2, 0.02, (200, 200)).astype(np.float32)
+    a1[90:110, 90:110] = 0.9
+    a2 = (a1 - 0.2) * 0.3 + 0.05                      # stesso cielo, molto più scuro
+    dst = np.zeros((200, 200), np.float32)
+    M.combina_bn([a1, a2], [1, 1], "mediana", dst, uniforma=True)
+    l = M.livelli_uniformi([a1, a2])
+    b1, b2 = a1 * l[0][0] + l[0][1], a2 * l[1][0] + l[1][1]
+    v(abs(np.median(b1) - np.median(b2)) < 1e-3 and abs(np.percentile(b1, 99.5) - np.percentile(b2, 99.5)) < 0.01,
+      f"luminosità uniforme: fondi {np.median(b1):.3f} / {np.median(b2):.3f}")
+    y, x = np.mgrid[:200, :200]
+    g = np.exp(-((x - 100) ** 2 + (y - 100) ** 2) / 400.0)
+    piani = [rng.normal(0, 1, (200, 200)) + k * g for k in (20, 80, 800)]
+    pesi = [(0, 0, 1), (0, 1, 0), (1, 0, 0)]
+    for metodo in ("stf", "trilogy", "asinh_canali"):
+        p = dict(RF.PARAMETRI_PREDEFINITI, metodo=metodo)
+        st = RF.prepara_statistiche(piani, pesi, p, 1.0)
+        out = RF.rifinisci(RF.immagine_base(piani, pesi, p, st["bianco_lupton"], 1.0), p, st["canali"], 1.0)
+        fondo = out[:40, :40].reshape(-1, 3).mean(0)
+        v(np.isfinite(out).all() and fondo.max() - fondo.min() < 0.05 and out[100, 100].min() > 0.5,
+          f"rifinitura «{metodo}»: fondo {np.round(fondo, 3).tolist()}, centro {np.round(out[100, 100], 2).tolist()}")
 
 
 def autotest():
@@ -3726,6 +3885,8 @@ def autotest():
         c24 = madre / "prova_24"
         c24.mkdir()
         _prova_novita_24(c24, v)
+        _prova_novita_25(c24, v)
+        _prova_contorno(v)
         cr = madre / "prova_roman"          # dopo la prova della finestra: niente domande sui file .asdf
         cr.mkdir()
         _prova_roman(cr, v)

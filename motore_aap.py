@@ -39,7 +39,7 @@ from scipy import ndimage as ndi
 NOME_PROGRAMMA = "AutoAstroPipe"
 SIGLA = "AAP"
 AUTORE = "Edoardo Battistel"
-VERSIONE = "2.4"
+VERSIONE = "2.5"
 ANNO = "2026"
 COPYRIGHT = f"© {ANNO} {AUTORE}"
 FIRMA = f"© {AUTORE}"
@@ -555,6 +555,9 @@ def _hdu_scientifica(hdul):
         return hdul.index_of("SCI")
     for i, hdu in enumerate(hdul):
         h = hdu.header
+        if str(h.get("XTENSION", "IMAGE")).strip().upper() in ("BINTABLE", "TABLE", "A3DTABLE"):
+            if not str(h.get("ZIMAGE", "")).strip().upper() in ("T", "TRUE") and h.get("ZIMAGE") is not True:
+                continue                     # tabelle (es. SPECTRAL_CHANNELS di SPHEREx), non immagini
         n = h.get("NAXIS", 0)
         if n == 2 or (n == 3 and h.get("NAXIS3", 1) == 1):
             if h.get("NAXIS1", 0) > 1 and h.get("NAXIS2", 0) > 1:
@@ -594,6 +597,35 @@ def leggi_intestazioni(percorso):
     return hp, hs, i, (int(hs["NAXIS2"]), int(hs["NAXIS1"]))
 
 
+_RIQUADRI = {}
+
+
+def riquadro_dati(img, passo=16, soglia=0.7):
+    """Riquadro [y0, y1, x0, x1] che contiene tutti i pixel con dati (non NaN, non 0),
+    se è più piccolo di 'soglia' dell'immagine intera; altrimenti None. Si leggono
+    solo una riga ogni 'passo' (con un margine di 'passo' pixel), quindi è veloce
+    anche sui mosaici enormi. Risultato ricordato per percorso, dimensione e data."""
+    p = Path(img.percorso)
+    st = p.stat()
+    chiave = (str(p.resolve()), st.st_size, st.st_mtime)
+    if chiave in _RIQUADRI:
+        return _RIQUADRI[chiave]
+    d = img.dati
+    ny, nx = d.shape
+    righe = np.asarray(d[::passo, :], dtype=np.float32)
+    ok = np.isfinite(righe) & (righe != 0)
+    r = None
+    if ok.any():
+        iy = np.where(ok.any(axis=1))[0]
+        ix = np.where(ok.any(axis=0))[0]
+        y0, y1 = max(0, iy[0] * passo - passo), min(ny, (iy[-1] + 1) * passo + passo)
+        x0, x1 = max(0, ix[0] - passo), min(nx, ix[-1] + 1 + passo)
+        if (y1 - y0) * (x1 - x0) < soglia * ny * nx:
+            r = (int(y0), int(y1), int(x0), int(x1))
+    _RIQUADRI[chiave] = r
+    return r
+
+
 class ImmagineFITS:
     """Accesso all'immagine scientifica (memmap quando possibile) e ai metadati."""
 
@@ -624,6 +656,22 @@ class ImmagineFITS:
             self.wcs = w.celestial if w.has_celestial else None
         except Exception:
             self.wcs = None
+        # mosaici con grandi bordi vuoti (es. Spitzer SMOG: 94% di NaN): si lavora solo
+        # sul riquadro che contiene dati, come se il file fosse già ritagliato
+        self.shape_intera = self.shape
+        self.riquadro = None
+        if not self.conteggi:
+            try:
+                r = riquadro_dati(self)
+            except Exception:
+                r = None
+            if r is not None:
+                y0, y1, x0, x1 = r
+                self.riquadro = r
+                self.shape = (y1 - y0, x1 - x0)
+                if self.wcs is not None:
+                    self.wcs = self.wcs.slice((slice(y0, y1), slice(x0, x1)))
+            self.chiudi()
 
     @property
     def dati(self):
@@ -642,6 +690,9 @@ class ImmagineFITS:
                 d = self._hdul[self.indice].data
             if d.ndim == 3:
                 d = d[0]
+            if getattr(self, "riquadro", None) is not None:
+                y0, y1, x0, x1 = self.riquadro
+                d = d[y0:y1, x0:x1]
             if self.asinh_ps1 is not None:
                 d = flusso_ps1(d, *self.asinh_ps1)
             self._dati = d
@@ -777,7 +828,34 @@ def elenca_file_pipeline(madre):
     madre = Path(madre)
     if not madre.is_dir():
         return []
-    return sorted(p for p in madre.iterdir() if p.is_file() and e_fits(p) and not e_output(p))
+    return sorted(p for p in madre.iterdir() if p.is_file() and e_fits(p) and not e_output(p)
+                  and not e_cubo_spettrale(p))
+
+
+def e_cubo_spettrale(p):
+    """True per i cubi spettrali (es. SPHEREx DR1): non sono immagini, vanno divisi in bande."""
+    try:
+        with fits.open(p, memmap=True, lazy_load_hdus=True) as hdul:
+            try:
+                _hdu_scientifica(hdul)
+                return False
+            except ValueError:
+                return indice_cubo_spettrale(hdul) is not None
+    except Exception:
+        return False
+
+
+def cubi_da_dividere(madre):
+    """Cubi spettrali nella cartella madre (e sottocartelle) senza bande già ricavate e aggiornate."""
+    madre = Path(madre)
+    out = []
+    for p in sorted(madre.rglob("*")):
+        if (p.is_file() and e_fits(p) and p.parent.name != CARTELLA_BANDE_SPHEREX
+                and CARTELLA_CACHE not in p.parts and e_cubo_spettrale(p)):
+            bande = bande_spherex_esistenti(p)
+            if not bande or any(b.stat().st_mtime < p.stat().st_mtime for b in bande):
+                out.append(p)
+    return out
 
 
 def e_asdf(p):
@@ -925,8 +1003,10 @@ def trova_fits_da_rinominare(madre, log=print, salta=()):
             if voce:
                 trovati.append(voce)
             continue
-        if not e_fits(p) or p.parent == madre:
+        if not e_fits(p):
             continue
+        if p.parent == madre and not e_cubo_spettrale(p):
+            continue                         # già nella madre (i cubi invece vanno divisi)
         if p.parent.name == CARTELLA_BANDE_SPHEREX:
             continue                         # bande già ricavate da un cubo: aggiunte sotto
         try:
@@ -1668,6 +1748,24 @@ def scala_wcs(w, f):
     return w2
 
 
+def stessa_griglia(immagini, tolleranza_pixel=0.05):
+    """True se tutte le immagini hanno la stessa forma e lo stesso WCS (entro
+    'tolleranza_pixel' pixel su tutti e quattro gli angoli e il centro)."""
+    if len(immagini) < 2 or any(i.wcs is None for i in immagini):
+        return False
+    ny, nx = immagini[0].shape
+    if any(tuple(i.shape) != (ny, nx) for i in immagini):
+        return False
+    xs = np.array([0, nx - 1, nx - 1, 0, (nx - 1) / 2])
+    ys = np.array([0, 0, ny - 1, ny - 1, (ny - 1) / 2])
+    ra0, de0 = pix_a_radec(immagini[0].wcs, xs, ys)
+    for img in immagini[1:]:
+        x, y = radec_a_pix(img.wcs, ra0, de0)
+        if not (np.all(np.isfinite(x)) and np.max(np.hypot(np.asarray(x) - xs, np.asarray(y) - ys)) <= tolleranza_pixel):
+            return False
+    return True
+
+
 def griglia_riferimento(img, riduzione=1):
     w = img.wcs.deepcopy()
     shape = img.shape
@@ -1697,6 +1795,32 @@ def angolo_ottimale(x, y, passo=0.25):
     return migliore
 
 
+def contorno_dati_radec(img, max_lato=400, max_punti=1500):
+    """Punti (AR, Dec) del bordo della zona che contiene DAVVERO dati (non i 4 angoli
+    del file): così la griglia del mosaico si orienta sui dati anche quando il campo
+    è un parallelogramma o un triangolo dentro un file rettangolare (SPHEREx HEALPix,
+    mosaici a scalini). Se i dati riempiono il file restituisce i 4 angoli."""
+    if getattr(img, "_contorno_dati", None) is not None:
+        return img._contorno_dati
+    ny, nx = img.shape
+    f = max(1, math.ceil(max(ny, nx) / max_lato))
+    m = np.isfinite(img.ridotta_valida(f))
+    if not m.any() or m.mean() > 0.97:
+        img._contorno_dati = impronta_radec(img.wcs, nx, ny)
+        return img._contorno_dati
+    bordo = m & ~ndi.binary_erosion(m)
+    yy, xx = np.nonzero(bordo)
+    if yy.size > max_punti:
+        k = np.linspace(0, yy.size - 1, max_punti).astype(int)
+        yy, xx = yy[k], xx[k]
+    # angoli esterni dei blocchi ridotti, riportati a piena risoluzione
+    px = np.concatenate([xx * f - 0.5, (xx + 1) * f - 0.5])
+    py = np.concatenate([yy * f - 0.5, (yy + 1) * f - 0.5])
+    ra, de = pix_a_radec(img.wcs, np.clip(px, -0.5, nx - 0.5), np.clip(py, -0.5, ny - 0.5))
+    img._contorno_dati = np.column_stack([np.ravel(ra), np.ravel(de)])
+    return img._contorno_dati
+
+
 def griglia_mosaico(immagini, riduzione=1, margine=4, nord_in_alto=False):
     """Griglia TAN che contiene tutti i campi, alla risoluzione del file più
     fine (× riduzione). Di base è orientata come le immagini (rettangolo di area
@@ -1706,7 +1830,10 @@ def griglia_mosaico(immagini, riduzione=1, margine=4, nord_in_alto=False):
     scale = []
     for img in immagini:
         ny, nx = img.shape
-        angoli.append(impronta_radec(img.wcs, nx, ny))
+        try:
+            angoli.append(contorno_dati_radec(img))
+        except Exception:
+            angoli.append(impronta_radec(img.wcs, nx, ny))
         scale.append(scala_pixel_deg(img.wcs))
     tutti = np.vstack(angoli)
     ra, dec = np.radians(tutti[:, 0]), np.radians(tutti[:, 1])
@@ -1792,6 +1919,22 @@ def ritaglio_automatico(arrays, max_lato=600):
     return [int(y0 * f), int(min(y1 * f, ny)), int(x0 * f), int(min(x1 * f, nx))]
 
 
+def riquadro_tutti_i_dati(arrays, max_lato=1200):
+    """Rettangolo più piccolo che contiene TUTTI i pixel con dati di almeno un filtro:
+    toglie solo le righe e le colonne esterne completamente vuote."""
+    ny, nx = arrays[0].shape
+    f = max(1, math.ceil(max(ny, nx) / max_lato))
+    dati = None
+    for a in arrays:
+        r = np.isfinite(immagine_ridotta(a, f, zeri_nan=False))
+        dati = r if dati is None else (dati | r)
+    if dati is None or not dati.any():
+        return None
+    iy = np.where(dati.any(axis=1))[0]
+    ix = np.where(dati.any(axis=0))[0]
+    return [int(iy[0] * f), int(min((iy[-1] + 1) * f, ny)), int(ix[0] * f), int(min((ix[-1] + 1) * f, nx))]
+
+
 def riproietta(arr_in, wcs_in, wcs_out, shape_out, dst, righe=1024, progresso=None):
     """Riproietta arr_in sulla griglia di uscita a blocchi di righe. Per ogni
     blocco legge solo la parte di arr_in che serve (memoria contenuta).
@@ -1866,14 +2009,45 @@ def anteprima(arr, max_lato=1500):
 # =============================================================================
 # STACK E RGB
 # =============================================================================
-def combina_bn(riproiettate, pesi, metodo, dst, progresso=None):
-    """riproiettate: lista di array (stessa griglia); metodo: media/mediana/massimo."""
+def livelli_uniformi(arrays, passo=8):
+    """Per «uniforma la luminosità»: (a_i, b_i) tali che a_i·x + b_i porta il fondo
+    (mediana) e le parti brillanti (99,5° percentile) di ogni immagine ai valori medi
+    di tutte. Misurati su una riga ogni 'passo' (veloce anche con immagini enormi)."""
+    stat = []
+    for a in arrays:
+        v = np.asarray(a[::passo, ::passo], dtype=np.float64)
+        v = v[np.isfinite(v)]
+        if v.size < 100:
+            stat.append(None)
+            continue
+        stat.append((float(np.median(v)), float(np.percentile(v, 99.5))))
+    validi = [x for x in stat if x is not None and x[1] > x[0]]
+    if not validi:
+        return [(1.0, 0.0)] * len(arrays)
+    m_t = float(np.mean([x[0] for x in validi]))
+    p_t = float(np.mean([x[1] for x in validi]))
+    out = []
+    for x in stat:
+        if x is None or x[1] <= x[0]:
+            out.append((1.0, 0.0))
+        else:
+            a = (p_t - m_t) / (x[1] - x[0])
+            out.append((a, m_t - a * x[0]))
+    return out
+
+
+def combina_bn(riproiettate, pesi, metodo, dst, progresso=None, uniforma=False):
+    """riproiettate: lista di array (stessa griglia); metodo: media/mediana/massimo.
+    uniforma=True: prima porta tutte le immagini allo stesso fondo e alla stessa
+    luminosità delle parti brillanti (livelli_uniformi)."""
     ny, nx = dst.shape
+    livelli = livelli_uniformi(riproiettate) if uniforma else [(1.0, 0.0)] * len(riproiettate)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         for y0 in range(0, ny, 512):
             y1 = min(y0 + 512, ny)
-            blocco = np.stack([np.asarray(a[y0:y1], dtype=DTYPE) for a in riproiettate])
+            blocco = np.stack([np.asarray(a[y0:y1], dtype=DTYPE) * DTYPE(k) + DTYPE(q)
+                               for a, (k, q) in zip(riproiettate, livelli)])
             if metodo == "mediana":
                 r = np.nanmedian(blocco, axis=0)
             elif metodo == "massimo":
@@ -2143,7 +2317,20 @@ def _norm_visuale(d):
     return ImageNormalize(vmin=vmin, vmax=vmax)
 
 
+def _adatta_figura(fig, shape, lato=10.0):
+    """Proporzioni della figura come quelle dell'immagine (più spazio per titolo,
+    etichette e barra dei colori): niente grandi bordi bianchi con le immagini
+    molto larghe (Herschel) o molto alte."""
+    ny, nx = shape[:2]
+    r = ny / max(nx, 1)
+    if r < 0.8:
+        fig.set_size_inches(lato * 1.15, min(max(lato * r + 2.6, 4.0), lato))
+    elif r > 1.25:
+        fig.set_size_inches(min(max(lato / r + 2.6, 5.0), lato), lato)
+
+
 def _assi_wcs(fig, w, d, titolo, cmap="gray", norm=None, griglia=False):
+    _adatta_figura(fig, d.shape)
     ax = fig.add_subplot(1, 1, 1, projection=w)
     im = ax.imshow(np.nan_to_num(d, nan=0), origin="lower", cmap=cmap,
                    norm=norm if norm is not None else _norm_visuale(d), interpolation="nearest")
@@ -2154,9 +2341,13 @@ def _assi_wcs(fig, w, d, titolo, cmap="gray", norm=None, griglia=False):
     de.set_major_formatter("dd:mm:ss")
     ra.set_ticklabel(exclude_overlapping=True)
     de.set_ticklabel(exclude_overlapping=True)
+    ra.set_ticks(number=5)
+    de.set_ticks(number=5)
     if griglia:
         ax.coords.grid(color="white", alpha=0.25, linestyle=":", linewidth=0.8)
-    ax.set_title(titolo)
+    # titolo sopra la figura (non sull'asse): con le immagini ruotate o molto larghe
+    # le etichette delle coordinate possono stare anche in alto e si sovrapponevano
+    fig.suptitle(titolo, fontsize=13, fontweight="bold")
     return ax, im
 
 
@@ -2254,7 +2445,7 @@ def analisi_sorgenti(d, w):
                           "flusso_relativo": f"{num(tab['segment_flux'][k]):.4g}",
                           "fwhm_pixel": f"{num(tab['fwhm'][k]):.2f}",
                           "ellitticita": f"{num(tab['ellipticity'][k]):.3f}"})
-        ax.set_title(f"Sorgenti rilevate (> 3σ): {len(tab)}")
+        fig.suptitle(f"Sorgenti rilevate (> 3σ): {len(tab)}")
     return fig, righe
 
 
@@ -2704,7 +2895,8 @@ def analisi_oggetti(d, w, max_nomi=12, oggetti=None, log=None):
         t = ax.text(o["x"] + 0.012 * nx, o["y"] + 0.012 * ny, o["nome"], color="white", fontsize=9)
         t.set_path_effects([pe.withStroke(linewidth=2.2, foreground="black")])
         messi.append((o["x"], o["y"]))
-    ax.set_title(f"Oggetti con nome nel campo: {len(messi)} mostrati su {len(oggetti)} trovati (fonte: {fonte})")
+    fig.suptitle(f"Oggetti con nome nel campo: {len(messi)} mostrati su {len(oggetti)} trovati (fonte: {fonte})",
+                 fontsize=13, fontweight="bold")
     righe = []
     from astropy.coordinates import Angle
     import astropy.units as u
@@ -2773,7 +2965,7 @@ def analisi_raggi_x(immagini, log=None):
     ax.coords[1].set_axislabel("Declinazione (J2000)")
     ax.coords[0].set_major_formatter("hh:mm:ss")
     ax.coords[1].set_major_formatter("dd:mm:ss")
-    ax.set_title(f"Raggi X — {img.telescopio} {img.strumento} {img.filtro}\n"
+    fig.suptitle(f"Raggi X — {img.telescopio} {img.strumento} {img.filtro}\n"
                  f"flusso levigato (σ = 2 pixel), esposizione {img.esposizione:.0f} s")
     cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
     cb.set_label("fotoni / s / arcsec²")
@@ -2804,7 +2996,20 @@ def analisi_raggi_x(immagini, log=None):
     return fig, righe
 
 
-def analisi_cielo(d, w, log=None, nome=None):
+def nome_da_cartella(cartella):
+    """«NGC 7635», «IC 1396», «M 31» dal nome della cartella madre o delle cartelle
+    sopra (es. ~/Astronomia/NGC_7635/SPHEREX_DR1_CUBE -> NGC 7635), oppure None."""
+    if not cartella:
+        return None
+    for parte in reversed(Path(cartella).parts):
+        m = re.search(r"(?<![A-Za-z])(NGC|IC|M|Messier)[ _\-]?0*(\d{1,4})(?!\d)", parte, re.IGNORECASE)
+        if m:
+            sigla = m.group(1).upper()
+            return f"{'M' if sigla in ('M', 'MESSIER') else sigla} {int(m.group(2))}"
+    return None
+
+
+def analisi_cielo(d, w, log=None, nome=None, cartella=None):
     """Mappa della costellazione che contiene l'immagine, nello stile delle carte IAU
     (mappa_cielo.py). Il nome scritto accanto al campo è quello dell'oggetto NGC/IC/M
     più vicino al centro (catalogo incluso), se c'è."""
@@ -2818,12 +3023,23 @@ def analisi_cielo(d, w, log=None, nome=None):
     ra, de = float(c.ra.deg[0]), float(c.dec.deg[0])
     contorno = np.column_stack([c.ra.deg[1:], c.dec.deg[1:]])
     if nome is None:
+        # 1) l'oggetto scritto nel nome della cartella (NGC_7635 -> NGC 7635), se è nel campo;
+        # 2) altrimenti il più importante del campo (Messier, poi con nome comune, poi il più brillante)
         try:
             ogg = oggetti_openngc(w, d.shape)
-            ogg.sort(key=lambda o: separazione_deg(o["ra"], o["dec"], ra, de))
-            nome = ogg[0]["nome"] if ogg else ""
         except Exception:
-            nome = ""
+            ogg = []
+        dalla_cartella = nome_da_cartella(cartella)
+        scelto = None
+        if dalla_cartella:
+            chiave = dalla_cartella.replace(" ", "").upper()
+            scelto = next((o for o in ogg if chiave in [o["nome"].replace(" ", "").upper(),
+                                                         str(o.get("nome_simbad", "")).replace(" ", "").upper()]
+                           + [x.replace(" ", "").upper() for x in str(o.get("altri_nomi", "")).split(";")]), None)
+            if scelto is None:
+                nome = dalla_cartella            # fuori dal catalogo incluso: il nome scelto dall'utente
+        if nome is None:
+            nome = (scelto or (ogg[0] if ogg else {})).get("nome", "")
     dati = MC.carica_dati(log=log)
     fig, info = MC.disegna_mappa(dati, ra, de, contorno, nome)
     from astropy.coordinates import Angle

@@ -1,4 +1,4 @@
-AUTOTEST AutoAstroPipe (AAP) 2.4 - © 2026 Edoardo Battistel
+AUTOTEST AutoAstroPipe (AAP) 2.5 - © 2026 Edoardo Battistel
 [ok] nomi dai filtri: ['f090.fits', 'f200a.fits', 'f200b.fits']
 [ok] copia verificata, originali e cartelle vuote cancellati
 [ok] filtro F090W, λ 0.9 µm, WCS
@@ -7,9 +7,9 @@ AUTOTEST AutoAstroPipe (AAP) 2.4 - © 2026 Edoardo Battistel
 [ok] riduzione rumore 'gaussiano' (0.1 s), SNR 47.5 -> 244.4
 [ok] riduzione rumore 'mediano' (0.1 s), SNR 47.5 -> 299.2
 [ok] riduzione rumore 'box' (0.1 s), SNR 47.5 -> 283.8
-[ok] riduzione rumore 'wavelet' (0.6 s), SNR 47.5 -> 127.4
+[ok] riduzione rumore 'wavelet' (0.5 s), SNR 47.5 -> 127.4
 [ok] riduzione rumore 'tv' (0.1 s), SNR 47.5 -> 259.4
-[ok] riduzione rumore 'nlmeans' (0.3 s), SNR 47.5 -> 314.0
+[ok] riduzione rumore 'nlmeans' (0.2 s), SNR 47.5 -> 314.0
 [ok] fondo 'mediana' mediana 12.42
 [ok] fondo 'sextractor' mediana 12.17
 [ok] fondo 'mmm' mediana 12.06
@@ -27,11 +27,11 @@ AUTOTEST AutoAstroPipe (AAP) 2.4 - © 2026 Edoardo Battistel
 [ok] stretching 'histeq'
 [ok] elaborazione completa RAM = disco
 [ok] zona rovinata ricostruita nell'elaborazione completa
-[ok] mosaico orientato 709×709 (Nord in alto 965×965)
-[ok] mosaico orientato senza angoli vuoti (pieno al 94%)
+[ok] mosaico orientato 701×697 (Nord in alto 949×949)
+[ok] mosaico orientato senza angoli vuoti (pieno al 97%)
 [ok] stack su griglia 'riferimento' 350×350, centro allineato (1.00)
-[ok] stack su griglia 'mosaico' 795×795, centro allineato (1.00)
-[ok] ritaglio automatico 252×254 su 795×795: dati di tutti i filtri ovunque
+[ok] stack su griglia 'mosaico' 785×782, centro allineato (1.00)
+[ok] ritaglio automatico 252×254 su 785×782: dati di tutti i filtri ovunque
 [ok] coordinate WCS del ritaglio corrette
 [ok] combinazione 'mediana'
 [ok] combinazione 'massimo'
@@ -51,7 +51,7 @@ AUTOTEST AutoAstroPipe (AAP) 2.4 - © 2026 Edoardo Battistel
 [ok] analisi 'isofote'
 [ok] analisi 'sorgenti'
 [ok] analisi 'istogramma'
-[ok] analisi 'profilo' (100 righe CSV)
+[ok] analisi 'profilo' (98 righe CSV)
 [ok] analisi 'oggetti' (1 righe CSV)
 [ok] analisi 'cielo' (1 righe CSV)
 [ok] catalogo OpenNGC incluso: 1 oggetti nel campo, tra cui NGC 346
@@ -99,11 +99,22 @@ AUTOTEST AutoAstroPipe (AAP) 2.4 - © 2026 Edoardo Battistel
 [ok] SPHEREx: cubo spettrale diviso in 6 bande: ['spherex_d1.fits', 'spherex_d2.fits', 'spherex_d3.fits', 'spherex_d4.fits', 'spherex_d5.fits', 'spherex_d6.fits']
 [ok] SPHEREx D4: valore 31.00 (atteso 31), 3.12 µm, coordinate HEALPix
 [ok] SPHEREx: bande già ricavate riusate
+[ok] SPHEREx: cubo nella madre non preso per un'immagine
+[ok] SPHEREx: cubo nella madre diviso in 6 bande
 [ok] Pan-STARRS: scala asinh riportata al flusso lineare
 [ok] Pan-STARRS a 16 bit con BZERO/BSCALE/BLANK letto (senza memmap)
 [ok] JPEG per forum: 1600×1200 px, 388 kB (limite 1600 px, 400 kB)
 [ok] analisi in JPEG per forum: analisi_prova_forum.jpg
 [ok] mappa della posizione nel cielo: Pegaso, stella vicina Markab (α Peg)
+[ok] mosaico con bordi vuoti ritagliato ai dati: (400, 300) -> (112, 116), coordinate invariate
+[ok] ritaglio «tutti i dati» su campo triangolare: [42, 280, 41, 190] (zona piena [160, 279, 116, 189])
+[ok] luminosità uniforme: fondi 0.125 / 0.125
+[ok] rifinitura «stf»: fondo [0.02500000037252903, 0.02800000086426735, 0.024000000208616257], centro [1.0, 1.0, 0.9900000095367432]
+[ok] rifinitura «trilogy»: fondo [0.0430000014603138, 0.04800000041723251, 0.050999999046325684], centro [1.0, 1.0, 0.9900000095367432]
+[ok] rifinitura «asinh_canali»: fondo [0.020999999716877937, 0.02800000086426735, 0.050999999046325684], centro [1.0, 1.0, 1.0]
+[ok] griglia orientata sui dati: 351×111 invece di 409×409
+[ok] nome dell'oggetto dal nome della cartella
+[ok] stessa griglia riconosciuta (e spostamento di 1 pixel no)
 [ok] Roman: trovati ['f158_wfi07.fits', 'f158_wfi08.fits'], saltati 2 (rampe _uncal e grism)
 [ok] Roman: .asdf (lz4 e zlib) convertiti in FITS, pixel verificati identici
 [ok] Roman: ROMAN WFI, filtro F158, λ 1.58 µm

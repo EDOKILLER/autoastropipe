@@ -1,4 +1,4 @@
-AUTOASTROPIPE (AAP) 2.4 - dall'immagine FITS grezza all'analisi scientifica
+AUTOASTROPIPE (AAP) 2.5 - dall'immagine FITS grezza all'analisi scientifica
 ==========================================================================
 © 2026 Edoardo Battistel          (fino alla versione 1.4 si chiamava "Pipeline FITS")
 
@@ -21,7 +21,7 @@ File di questa cartella
 
 Creare l'eseguibile (una volta per sistema)
 -------------------------------------------
-UBUNTU:   cd ~/Claude/Astropy/programma_autoastropipe/versione_2.4
+UBUNTU:   cd ~/Claude/Astropy/programma_autoastropipe/versione_2.5
           bash crea_eseguibile_ubuntu.sh
 WINDOWS:  installa Python da python.org ("Add python.exe to PATH"),
           poi doppio clic su crea_eseguibile_windows.bat
@@ -124,6 +124,29 @@ Oggetti con nome (analisi della sezione 8)
   profondi (XDF, HUDF, CANDELS) non ci sono oggetti NGC/IC: è normale.
   La diagnostica (--diagnostica) prova SIMBAD, NED e i dati della mappa del cielo.
 
+Novità della 2.5
+----------------
+  - SPHEREx: i cubi spettrali DR1 vengono riconosciuti anche quando contengono
+    tabelle (SPECTRAL_CHANNELS) e divisi nelle 6 bande D1-D6.
+  - Sezione 5: «Uniforma la luminosità dei file prima di unirli» (fondo e parti
+    brillanti di tutti i filtri agli stessi livelli). Il file di riferimento
+    sceglie solo la griglia, non la luminosità.
+  - Sezione 7: tre nuovi metodi di colore oltre a Lupton e Classico:
+    «Automatico per canale» (come lo STF di PixInsight: ogni filtro tirato per
+    conto suo, fondo neutro, adatto a WISE e all'infrarosso), «Logaritmico
+    morbido» (Trilogy di Dan Coe) e «Asinh per canale» (colori accesi).
+  - Sezione 8: più formati delle immagini insieme.
+  - Ritaglio (sezione 5): due ritagli automatici, «solo la zona piena» (come
+    prima) e «tieni tutti i dati» (toglie solo il vuoto esterno: adatto ai campi
+    irregolari di JWST e HST). Il rettangolo a mano si disegna anche se Zoom o
+    Sposta erano attivi.
+  - Cubi SPHEREx anche direttamente nella cartella madre: il programma propone
+    di dividerli in bande.
+  - Mosaici con grandi bordi vuoti (es. Spitzer SMOG, 94% senza dati): il
+    programma lavora solo sul riquadro che contiene dati (coordinate invariate).
+  - Analisi: il titolo sta sopra la figura e non si sovrappone più alle
+    coordinate (immagini ruotate o molto larghe, es. Herschel).
+
 Novità della 2.4
 ----------------
   - Missioni senza la parola FILTER nell'intestazione: Pan-STARRS (g r i z y,
@@ -192,9 +215,9 @@ semplicemente aprendo la loro cartella.
 
 Autore e firma
 --------------
-  Il titolo della finestra riporta «AutoAstroPipe (AAP) 2.4 — © 2026 Edoardo Battistel».
+  Il titolo della finestra riporta «AutoAstroPipe (AAP) 2.5 — © 2026 Edoardo Battistel».
   I FITS salvati hanno nell'intestazione AUTHOR = Edoardo Battistel e
-  CREATOR = AutoAstroPipe 2.4. Con "Firma © sulle immagini salvate" (menu
+  CREATOR = AutoAstroPipe 2.5. Con "Firma © sulle immagini salvate" (menu
   Opzioni, attiva di base) le immagini hanno la scritta «© Edoardo Battistel».
 
 Preferenze: ~/.autoastropipe.json      Errori dell'eseguibile: ~/.autoastropipe.log
