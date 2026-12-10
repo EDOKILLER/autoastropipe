@@ -1,4 +1,4 @@
-AUTOTEST AutoAstroPipe (AAP) 2.3 - © 2026 Edoardo Battistel
+AUTOTEST AutoAstroPipe (AAP) 2.4 - © 2026 Edoardo Battistel
 [ok] nomi dai filtri: ['f090.fits', 'f200a.fits', 'f200b.fits']
 [ok] copia verificata, originali e cartelle vuote cancellati
 [ok] filtro F090W, λ 0.9 µm, WCS
@@ -6,10 +6,10 @@ AUTOTEST AutoAstroPipe (AAP) 2.3 - © 2026 Edoardo Battistel
 [ok] stima del rumore σ = 0.97
 [ok] riduzione rumore 'gaussiano' (0.1 s), SNR 47.5 -> 244.4
 [ok] riduzione rumore 'mediano' (0.1 s), SNR 47.5 -> 299.2
-[ok] riduzione rumore 'box' (0.0 s), SNR 47.5 -> 283.8
-[ok] riduzione rumore 'wavelet' (0.4 s), SNR 47.5 -> 127.4
+[ok] riduzione rumore 'box' (0.1 s), SNR 47.5 -> 283.8
+[ok] riduzione rumore 'wavelet' (0.6 s), SNR 47.5 -> 127.4
 [ok] riduzione rumore 'tv' (0.1 s), SNR 47.5 -> 259.4
-[ok] riduzione rumore 'nlmeans' (0.2 s), SNR 47.5 -> 314.0
+[ok] riduzione rumore 'nlmeans' (0.3 s), SNR 47.5 -> 314.0
 [ok] fondo 'mediana' mediana 12.42
 [ok] fondo 'sextractor' mediana 12.17
 [ok] fondo 'mmm' mediana 12.06
@@ -40,6 +40,7 @@ AUTOTEST AutoAstroPipe (AAP) 2.3 - © 2026 Edoardo Battistel
 [ok] immagine TIFF 16 bit con firma
 [ok] immagine PNG 8 bit con firma
 [ok] immagine JPEG con firma
+[ok] immagine JPEG per forum con firma
 [ok] firma visibile solo nell'angolo in basso a destra
 [ok] pesi cromatici [(0.0, 0.0, 1.0), (0.0, 1.0, 0.0), (1.0, 0.0, 0.0)]
 [ok] RGB salvato (FITS a 3 piani + TIFF 16 bit)
@@ -52,6 +53,7 @@ AUTOTEST AutoAstroPipe (AAP) 2.3 - © 2026 Edoardo Battistel
 [ok] analisi 'istogramma'
 [ok] analisi 'profilo' (100 righe CSV)
 [ok] analisi 'oggetti' (1 righe CSV)
+[ok] analisi 'cielo' (1 righe CSV)
 [ok] catalogo OpenNGC incluso: 1 oggetti nel campo, tra cui NGC 346
 [ok] analisi oggetti con OpenNGC (senza Internet)
 [ok] oggetti: NED unito al catalogo incluso senza doppioni, redshift nel CSV (2 oggetti)
@@ -83,6 +85,25 @@ AUTOTEST AutoAstroPipe (AAP) 2.3 - © 2026 Edoardo Battistel
 [ok] rifinitura: centro nero di una stella riparato
 [ok] dati lineari per Lupton: fondo -0.28, rumore 1.00 σ (attesi 0 e 1)
 [ok] icona del programma inclusa
+[ok] filtro rings.v3.skycell.1.stk.i.unconv.fits: PS1 i, 0.752 µm
+[ok] filtro level2_x_1D4_spx_l2b.fits: SPHEREx D4, 3.12 µm
+[ok] filtro 3456m123_ac51-w3-int-3.fits: W3, 12.0 µm
+[ok] filtro r1_maic.fits: IRAC2, 4.5 µm
+[ok] filtro m.fits: MIPS24, 24.0 µm
+[ok] filtro hspirepsw_25.fits: SPIRE250, 250.0 µm
+[ok] filtro hpacs_map.fits: PACS100, 100.0 µm
+[ok] estensioni .fz, .bz2 riconosciute
+[ok] Spitzer dal solo nome del file (SMOG ..._mosaic_I3): IRAC3
+[ok] Herschel Hi-GAL senza strumento (mw2-blue/red): PACS70, PACS160
+[ok] mappa in coordinate galattiche: centro AR 346.8437 Dec 61.8868 (atteso 346.8438 61.8868)
+[ok] SPHEREx: cubo spettrale diviso in 6 bande: ['spherex_d1.fits', 'spherex_d2.fits', 'spherex_d3.fits', 'spherex_d4.fits', 'spherex_d5.fits', 'spherex_d6.fits']
+[ok] SPHEREx D4: valore 31.00 (atteso 31), 3.12 µm, coordinate HEALPix
+[ok] SPHEREx: bande già ricavate riusate
+[ok] Pan-STARRS: scala asinh riportata al flusso lineare
+[ok] Pan-STARRS a 16 bit con BZERO/BSCALE/BLANK letto (senza memmap)
+[ok] JPEG per forum: 1600×1200 px, 388 kB (limite 1600 px, 400 kB)
+[ok] analisi in JPEG per forum: analisi_prova_forum.jpg
+[ok] mappa della posizione nel cielo: Pegaso, stella vicina Markab (α Peg)
 [ok] Roman: trovati ['f158_wfi07.fits', 'f158_wfi08.fits'], saltati 2 (rampe _uncal e grism)
 [ok] Roman: .asdf (lz4 e zlib) convertiti in FITS, pixel verificati identici
 [ok] Roman: ROMAN WFI, filtro F158, λ 1.58 µm

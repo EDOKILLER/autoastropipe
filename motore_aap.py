@@ -39,7 +39,7 @@ from scipy import ndimage as ndi
 NOME_PROGRAMMA = "AutoAstroPipe"
 SIGLA = "AAP"
 AUTORE = "Edoardo Battistel"
-VERSIONE = "2.3"
+VERSIONE = "2.4"
 ANNO = "2026"
 COPYRIGHT = f"© {ANNO} {AUTORE}"
 FIRMA = f"© {AUTORE}"
@@ -76,7 +76,8 @@ except ImportError:
 warnings.simplefilter("ignore", FITSFixedWarning)
 
 DTYPE = np.float32
-ESTENSIONI_FITS = (".fits", ".fit", ".fts", ".fits.gz", ".fit.gz")
+ESTENSIONI_FITS = (".fits", ".fit", ".fts", ".fits.gz", ".fit.gz", ".fts.gz", ".fits.fz", ".fit.fz", ".fz",
+                   ".fits.bz2", ".fit.bz2")
 CARTELLA_CACHE = "_aap_cache"
 FILE_STATO = "aap_stato.json"
 FILE_LOG = "aap_log.txt"
@@ -153,6 +154,7 @@ ANALISI = {
     "istogramma": "Istogramma delle intensità",
     "profilo": "Profilo radiale dal centro",
     "oggetti": "Oggetti con nome (NGC, IC, M...) + CSV",
+    "cielo": "Posizione nel cielo: mappa della costellazione + CSV",
     "raggi_x": "Raggi X: conteggi, flusso e profilo (Chandra, XMM...) + CSV",
 }
 
@@ -246,6 +248,12 @@ LUNGHEZZE_NOTE_UM = {
     "IRAC1": 3.6, "IRAC2": 4.5, "IRAC3": 5.8, "IRAC4": 8.0, "I1": 3.6, "I2": 4.5, "I3": 5.8, "I4": 8.0,
     "MIPS24": 24.0, "M1": 24.0, "PACS70": 70.0, "PACS100": 100.0, "PACS160": 160.0,
     "SPIRE250": 250.0, "SPIRE350": 350.0, "SPIRE500": 500.0,
+    "MIPS70": 70.0, "MIPS160": 160.0,
+    # Pan-STARRS1 (Tonry et al. 2012)
+    "PS1_G": 0.481, "PS1_R": 0.617, "PS1_I": 0.752, "PS1_Z": 0.866, "PS1_Y": 0.962,
+    # SPHEREx: centro della banda di ciascuno dei 6 rivelatori (spettro 0,75-5 µm)
+    "SPHEREX_D1": 0.93, "SPHEREX_D2": 1.37, "SPHEREX_D3": 2.03, "SPHEREX_D4": 3.12,
+    "SPHEREX_D5": 4.12, "SPHEREX_D6": 4.71,
     "HALPHA": 0.6563, "HA": 0.6563, "H_ALPHA": 0.6563, "OIII": 0.5007, "O_III": 0.5007,
     "SII": 0.6724, "S_II": 0.6724, "HBETA": 0.4861, "HB": 0.4861, "NII": 0.6584,
     # raggi X (Chandra): lunghezza d'onda equivalente all'energia media della banda
@@ -329,6 +337,8 @@ def rileva_filtro(hdr_p, hdr_s, nome_file=""):
     if re.match(r"^F\d{3,4}[A-Z]{1,2}\d?$", pupil):         # NIRCam: filtro stretto nella ruota pupilla
         cand = pupil
     if cand is None:
+        cand = filtro_missione(h, nome_file)
+    if cand is None:
         for k in ("FILTER", "FILTER1", "FILTER2", "FILTER3", "FILTNAM1", "FILTNAM2", "FILTNAME",
                   "FILT_ID", "FILTER_ID", "WAVEBAND", "BANDNAME", "BAND"):
             v = str(h.get(k, "")).strip()
@@ -371,6 +381,123 @@ def rileva_filtro(hdr_p, hdr_s, nome_file=""):
     return cand, base
 
 
+def _intero(v):
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        return None
+
+
+def filtro_missione(h, nome_file=""):
+    """Filtro per le missioni che non usano la parola chiave FILTER:
+    Pan-STARRS (FPA.FILTER), WISE/NEOWISE/unWISE (BAND 1-4), Spitzer IRAC e MIPS
+    (CHNLNUM), Herschel PACS e SPIRE, SPHEREx (rivelatori D1-D6). None se non riconosciuto."""
+    tel = " ".join(str(h.get(k, "")) for k in ("TELESCOP", "FPA.TELESCOPE", "MISSION", "OBSERVAT")).upper()
+    strum = " ".join(str(h.get(k, "")) for k in ("INSTRUME", "FPA.INSTRUMENT", "DETNAM")).upper()
+    nf = Path(nome_file).name.lower()
+    # Pan-STARRS1: «HIERARCH FPA.FILTER = 'r.00000'»; nomi rings.v3.skycell.xxxx.stk.r.unconv.fits
+    f_ps1 = str(h.get("FPA.FILTER", h.get("FPA.FILTERID", ""))).strip()
+    m = re.search(r"\.(?:stk|wrp|warp|exp)\.([grizy])\.", nf)
+    if f_ps1[:1].lower() in "grizyw" and f_ps1 and ("PS1" in tel or "GPC" in strum or "FPA.FILTER" in h):
+        return f"PS1 {f_ps1[0].lower()}"
+    if m and ("rings" in nf or "skycell" in nf or "ps1" in nf or "PS1" in tel):
+        return f"PS1 {m.group(1)}"
+    # SPHEREx: rivelatori 1-6 (ognuno copre una parte dello spettro)
+    if "SPHEREX" in tel or "spherex" in nf or "_spx_" in nf:
+        det = _intero(h.get("DETECTOR"))
+        if det is None:
+            m = re.search(r"d([1-6])(?:_spx|[_.-])", nf)
+            det = int(m.group(1)) if m else None
+        if det in range(1, 7):
+            return f"SPHEREx D{det}"
+    # WISE / NEOWISE / unWISE: BAND = 1-4, nomi ...-w1-int-3.fits, unwise-...-w2-img-m.fits
+    m = re.search(r"(?:^|[-_.])w([1-4])(?:[-_.]|$)", nf)
+    if "WISE" in tel or "wise" in nf or (h.get("MAGZP") is not None and _intero(h.get("BAND")) in (1, 2, 3, 4)):
+        banda = _intero(h.get("BAND"))
+        if banda in (1, 2, 3, 4):
+            return f"W{banda}"
+        if m:
+            return f"W{m.group(1)}"
+    # Spitzer IRAC (canali 1-4: 3,6 4,5 5,8 8 µm) e MIPS (24, 70, 160 µm)
+    if ("SPITZER" in tel or "IRAC" in strum or "MIPS" in strum or "spitzer" in nf or "glimpse" in nf
+            or "smog" in nf or "seip" in nf):
+        canale = _intero(h.get("CHNLNUM"))
+        if "MIPS" in strum or "mips" in nf:
+            if canale in (1, 2, 3):
+                return f"MIPS{(24, 70, 160)[canale - 1]}"
+            m2 = re.search(r"mips[_-]?(24|70|160)|_m([123])_", nf)
+            if m2:
+                return f"MIPS{m2.group(1) or (24, 70, 160)[int(m2.group(2)) - 1]}"
+            return "MIPS24"
+        if canale in (1, 2, 3, 4):
+            return f"IRAC{canale}"
+        m2 = re.search(r"irac[_-]?([1-4])|_i([1-4])[_.]|ch([1-4])|mosaic_i([1-4])", nf)
+        if m2:
+            return f"IRAC{next(g for g in m2.groups() if g)}"
+    # Herschel PACS (70/100/160 µm, blu/verde/rosso) e SPIRE (250/350/500 µm)
+    herschel_java = "HCSS____" in h or str(h.get("CLASS___", "")).lower().startswith("herschel")
+    if ("HERSCHEL" in tel or "PACS" in strum or "SPIRE" in strum or herschel_java
+            or nf.startswith(("hpacs", "hspire", "hppjs", "hspir"))):
+        lam = None
+        for k in ("WAVELNTH", "WAVELEN", "WAVELENG", "LAMBDA"):
+            try:
+                lam = float(h.get(k))
+                break
+            except (TypeError, ValueError):
+                pass
+        if "SPIRE" in strum or "spire" in nf:
+            for sigla, um in (("psw", 250), ("pmw", 350), ("plw", 500)):
+                if sigla in nf or str(h.get("DETECTOR", "")).lower().startswith(sigla):
+                    return f"SPIRE{um}"
+            if lam:
+                return f"SPIRE{min((250, 350, 500), key=lambda x: abs(x - lam))}"
+            return None
+        filtro = str(h.get("FILTER", h.get("BAND", ""))).strip().lower()
+        colori = {"blue": 70, "green": 100, "red": 160}
+        m_col = re.search(r"(?:^|[-_.])(blue|green|red)(?:[-_.]|$)", nf)
+        if filtro not in colori and m_col:
+            filtro = m_col.group(1)            # es. Hi-GAL mw2-blue.fits / mw2-red.fits
+        if filtro in colori:
+            return f"PACS{colori[filtro]}"
+        if lam:
+            return f"PACS{min((70, 100, 160), key=lambda x: abs(x - lam))}"
+        m2 = re.search(r"(?:map|_)(b|g|r)(?:_|\.|$)|hppjsmap([bgr])|pacs[_-]?(70|100|160)", nf)
+        if m2:
+            g = next(x for x in m2.groups() if x)
+            return f"PACS{ {'b': 70, 'g': 100, 'r': 160}.get(g, g) }".replace(" ", "")
+    return None
+
+
+def _lunghezza_da_intestazione(hdr_p, hdr_s):
+    """Lunghezza d'onda dalle parole chiave generiche (WAVELEN, WAVELNTH, ...), in µm.
+    L'unità si capisce dal commento (Angstrom, nm, micron); senza commento:
+    >= 1000 = Ångström (es. SDO 171), sotto = micron (WISE 3,4, Herschel 250)."""
+    for hdr in (hdr_s, hdr_p):
+        if hdr is None:
+            continue
+        for k in ("WAVELEN", "WAVELNTH", "WAVELENG", "LAMBDA", "CWAVE", "WAVE"):
+            if k not in hdr:
+                continue
+            try:
+                v = float(hdr[k])
+            except (TypeError, ValueError):
+                continue
+            if v <= 0:
+                continue
+            try:
+                com = str(hdr.comments[k]).lower()
+            except Exception:
+                com = ""
+            if "angstrom" in com or "ångström" in com or "[a]" in com or "(a)" in com or "å" in com:
+                return v / 1e4
+            if "nm" in com.split() or "[nm]" in com or "(nm)" in com or "nanom" in com:
+                return v / 1e3
+            if "micro" in com or "um" in com.split() or "µm" in com or "[um]" in com:
+                return v
+            return v / 1e4 if v >= 1000 else v
+    return None
+
+
 def lunghezza_onda_um(filtro, hdr_p=None, hdr_s=None):
     """Lunghezza d'onda centrale in micron (None se non determinabile)."""
     h = _norm_hdr(hdr_p, hdr_s)
@@ -407,7 +534,7 @@ def lunghezza_onda_um(filtro, hdr_p=None, hdr_s=None):
     for k, v in LUNGHEZZE_NOTE_UM.items():
         if chiave.endswith(k) and len(k) >= 2:
             return v
-    return None
+    return _lunghezza_da_intestazione(hdr_p, hdr_s)
 
 
 def descrivi_lunghezza(um):
@@ -487,6 +614,11 @@ class ImmagineFITS:
         self._impronta = None
         self._hdul = None
         self._dati = None
+        # Pan-STARRS: pixel in «luptitudini» (scala asinh) -> flusso lineare
+        try:
+            self.asinh_ps1 = (float(h["BSOFTEN"]), float(h["BOFFSET"])) if "BSOFTEN" in h and "BOFFSET" in h else None
+        except (TypeError, ValueError):
+            self.asinh_ps1 = None
         try:
             w = WCS(self.hdr_s, naxis=2)
             self.wcs = w.celestial if w.has_celestial else None
@@ -498,9 +630,20 @@ class ImmagineFITS:
         """Array 2D (memmap se il file non è compresso). Valori grezzi del file."""
         if self._dati is None:
             self._hdul = fits.open(self.percorso, memmap=True)
-            d = self._hdul[self.indice].data
+            try:
+                d = self._hdul[self.indice].data
+            except ValueError as e:
+                # immagini compresse o intere con BZERO/BSCALE/BLANK (es. Pan-STARRS):
+                # astropy non le può leggere in memmap, si caricano in memoria
+                if "memmap" not in str(e).lower():
+                    raise
+                self._hdul.close()
+                self._hdul = fits.open(self.percorso, memmap=False)
+                d = self._hdul[self.indice].data
             if d.ndim == 3:
                 d = d[0]
+            if self.asinh_ps1 is not None:
+                d = flusso_ps1(d, *self.asinh_ps1)
             self._dati = d
         return self._dati
 
@@ -545,7 +688,7 @@ class ImmagineFITS:
         ny, nx = self.shape
         if ra is not None and dec is not None and self.wcs is not None:
             try:
-                x, y = self.wcs.all_world2pix([[ra, dec]], 0)[0]
+                x, y = (float(np.ravel(v)[0]) for v in radec_a_pix(self.wcs, ra, dec, completo=True))
                 if 0 <= x < nx and 0 <= y < ny:
                     return int(round(x)), int(round(y))
             except Exception:
@@ -560,6 +703,15 @@ class ImmagineFITS:
         x0 = int(min(max(xc - lato // 2, 0), nx - lato))
         y0 = int(min(max(yc - lato // 2, 0), ny - lato))
         return self.blocco(y0, y0 + lato, x0, x0 + lato), (y0, x0)
+
+
+def flusso_ps1(v, bsoften, boffset):
+    """Pan-STARRS1: i pixel delle immagini «stack» sono in scala asinh
+    (v = a·asinh((f − boffset) / 2·bsoften), a = 2,5/ln 10): torna al flusso lineare.
+    I pixel senza dati sono già NaN nel file."""
+    a = 2.5 / math.log(10)
+    v = np.asarray(v, dtype=DTYPE)
+    return (boffset + bsoften * 2 * np.sinh(v / a)).astype(DTYPE)
 
 
 def campione(arr, n=1_500_000, zeri=False):
@@ -659,6 +811,102 @@ def _voce_roman(p, madre, log):
                 livello=info["livello"], descrizione=f"{tel} {info['livello']}")
 
 
+# SPHEREx DR1: cubi spettrali (102 canali, 17 per ciascuno dei 6 rivelatori) in proiezione HEALPix
+BANDE_SPHEREX = [(1, 0.75, 1.11), (2, 1.11, 1.64), (3, 1.64, 2.42), (4, 2.42, 3.82), (5, 3.82, 4.42), (6, 4.42, 5.01)]
+CARTELLA_BANDE_SPHEREX = "spherex_bande"
+_CHIAVI_WCS_2D = ("WCSAXES", "CRPIX1", "CRPIX2", "PC1_1", "PC1_2", "PC2_1", "PC2_2", "CD1_1", "CD1_2", "CD2_1",
+                  "CD2_2", "CDELT1", "CDELT2", "CUNIT1", "CUNIT2", "CTYPE1", "CTYPE2", "CRVAL1", "CRVAL2",
+                  "PV2_1", "PV2_2", "LONPOLE", "LATPOLE", "RADESYS", "EQUINOX", "MJDREF")
+
+
+def indice_cubo_spettrale(hdul):
+    """Indice dell'estensione con un cubo spettrale (3 assi, il terzo in lunghezza d'onda), o None."""
+    for i, hdu in enumerate(hdul):
+        h = hdu.header
+        if h.get("NAXIS", 0) == 3 and h.get("NAXIS3", 1) > 1 and (
+                str(h.get("CTYPE3", "")).upper().startswith(("WAVE", "FREQ", "AWAV")) or
+                str(h.get("CNAME3", "")).upper().startswith("WAVE")):
+            return i
+    return None
+
+
+def bande_spherex_esistenti(p):
+    d = Path(p).parent / CARTELLA_BANDE_SPHEREX
+    return sorted(d.glob(f"{Path(p).stem}_D[1-6]_spx.fits")) if d.is_dir() else []
+
+
+def converti_cubo_spherex(p, log=print):
+    """Cubo SPHEREx (o altro cubo spettrale) -> 6 immagini 2D, una per rivelatore:
+    media dei canali pesata con NHITS (copertura), NaN dove non ci sono dati.
+    Scrive spherex_bande/<nome>_D1_spx.fits ... accanto al cubo; restituisce i percorsi."""
+    p = Path(p)
+    uscita = p.parent / CARTELLA_BANDE_SPHEREX
+    uscita.mkdir(exist_ok=True)
+    scritti = []
+    with fits.open(p, memmap=True) as hdul:
+        i = indice_cubo_spettrale(hdul)
+        if i is None:
+            raise ValueError("nessun cubo spettrale nel file")
+        h = hdul[i].header
+        hp = hdul[0].header
+        n3 = int(h["NAXIS3"])
+        lam = None
+        try:
+            tab = hdul[str(h.get("PS3_0", "WCS-WAVE")).strip()].data
+            lam = np.ravel(np.asarray(tab[str(h.get("PS3_1", "WAVELENGTHS")).strip()], dtype=float))
+            if lam.size != n3:
+                lam = None
+        except Exception:
+            lam = None
+        if lam is None:
+            lam = np.linspace(float(h.get("WLMIN", 0.75)), float(h.get("WLMAX", 5.0)), n3)
+        cubo = hdul[i].data
+        copertura = None
+        if "NHITS" in hdul and hdul["NHITS"].header.get("NAXIS3") == n3:
+            copertura = hdul["NHITS"].data
+        tel = str(hp.get("TELESCOP", h.get("TELESCOP", "SPHEREx"))).strip() or "SPHEREx"
+        for det, a, b in BANDE_SPHEREX:
+            if n3 == 102:                    # SPHEREx: 17 canali per rivelatore, in ordine
+                canali = list(range((det - 1) * 17, det * 17))
+            else:
+                canali = [k for k in range(n3) if a <= lam[k] < b]
+            if not canali:
+                continue
+            somma = np.zeros(cubo.shape[1:], np.float64)
+            peso = np.zeros(cubo.shape[1:], np.float64)
+            for k in canali:
+                piano = np.asarray(cubo[k], dtype=np.float64)
+                pk = np.asarray(copertura[k], dtype=np.float64) if copertura is not None else np.ones_like(piano)
+                ok = np.isfinite(piano) & (pk > 0)
+                somma[ok] += piano[ok] * pk[ok]
+                peso[ok] += pk[ok]
+            with np.errstate(invalid="ignore", divide="ignore"):
+                img = np.where(peso > 0, somma / peso, np.nan).astype(np.float32)
+            if not np.isfinite(img).any():
+                continue
+            hh = fits.Header()
+            for k in _CHIAVI_WCS_2D:
+                if k in h:
+                    hh[k] = (h[k], h.comments[k])
+            hh["WCSAXES"] = 2
+            l_media = float(np.mean(lam[canali]))
+            hh["TELESCOP"] = tel
+            hh["INSTRUME"] = str(hp.get("INSTRUME", "SPHEREx")).strip() or "SPHEREx"
+            hh["DETECTOR"] = (det, "rivelatore SPHEREx (banda)")
+            hh["WAVELEN"] = (round(l_media, 4), "[micron] media dei canali usati")
+            hh["WAVEMIN"] = (round(float(np.min(lam[canali])), 4), "[micron]")
+            hh["WAVEMAX"] = (round(float(np.max(lam[canali])), 4), "[micron]")
+            hh["NCANALI"] = (len(canali), "canali del cubo mediati")
+            hh["BUNIT"] = h.get("BUNIT", "MJy/sr")
+            hh["ORIGFILE"] = (p.name[:60], "cubo spettrale di origine")
+            hh["COMMENT"] = f"AutoAstroPipe {VERSIONE}: banda D{det} dal cubo SPHEREx, media pesata con NHITS"
+            q = uscita / f"{p.stem}_D{det}_spx.fits"
+            fits.PrimaryHDU(img, hh).writeto(q, overwrite=True)
+            scritti.append(q)
+            log(f"  {q.name}: canali {canali[0] + 1}-{canali[-1] + 1}, {l_media:.2f} µm")
+    return scritti
+
+
 def trova_fits_da_rinominare(madre, log=print, salta=()):
     """FITS nelle sottocartelle (a qualsiasi profondità) con il nome proposto, e
     file .asdf di Roman (anche nella cartella madre), che verranno convertiti in FITS.
@@ -679,20 +927,57 @@ def trova_fits_da_rinominare(madre, log=print, salta=()):
             continue
         if not e_fits(p) or p.parent == madre:
             continue
+        if p.parent.name == CARTELLA_BANDE_SPHEREX:
+            continue                         # bande già ricavate da un cubo: aggiunte sotto
         try:
             hp, hs, _, shape = leggi_intestazioni(p)
+        except ValueError as e:
+            # cubo spettrale (es. SPHEREx DR1): una immagine per banda
+            try:
+                with fits.open(p, memmap=True, lazy_load_hdus=True) as hdul:
+                    cubo = indice_cubo_spettrale(hdul) is not None
+            except Exception:
+                cubo = False
+            if not cubo:
+                log(f"Saltato {p.name}: {e}")
+                continue
+            bande = bande_spherex_esistenti(p)
+            if bande and all(b.stat().st_mtime >= p.stat().st_mtime for b in bande):
+                log(f"{p.name}: cubo spettrale, uso le {len(bande)} bande già ricavate in {CARTELLA_BANDE_SPHEREX}/")
+            else:
+                log(f"{p.name}: cubo spettrale, ricavo un'immagine per banda (rivelatori D1-D6)")
+                try:
+                    bande = converti_cubo_spherex(p, log)
+                except Exception as e2:
+                    log(f"Saltato {p.name}: cubo non convertibile ({e2})")
+                    continue
+            for b in bande:
+                _aggiungi_trovato(trovati, b, madre, log)
+            continue
         except Exception as e:
             log(f"Saltato {p.name}: {e}")
             continue
-        filtro, base = rileva_filtro(hp, hs, p.name)
-        h = _norm_hdr(hp, hs)
-        trovati.append(dict(percorso=p, relativo=str(p.relative_to(madre)), filtro=filtro, base=base,
-                            lambda_um=lunghezza_onda_um(filtro, hp, hs), forma=shape,
-                            telescopio=str(h.get("TELESCOP", "")).strip(),
-                            strumento=str(h.get("INSTRUME", "")).strip(),
-                            dimensione=p.stat().st_size, nuovo_nome=""))
+        _aggiungi_trovato(trovati, p, madre, log, (hp, hs, shape))
     assegna_nomi(trovati, madre)
     return trovati
+
+
+def _aggiungi_trovato(trovati, p, madre, log, intestazioni=None):
+    try:
+        if intestazioni:
+            hp, hs, shape = intestazioni
+        else:
+            hp, hs, _, shape = leggi_intestazioni(p)
+    except Exception as e:
+        log(f"Saltato {p.name}: {e}")
+        return
+    filtro, base = rileva_filtro(hp, hs, p.name)
+    h = _norm_hdr(hp, hs)
+    trovati.append(dict(percorso=p, relativo=str(p.relative_to(madre)), filtro=filtro, base=base,
+                        lambda_um=lunghezza_onda_um(filtro, hp, hs), forma=shape,
+                        telescopio=str(h.get("TELESCOP", "")).strip(),
+                        strumento=str(h.get("INSTRUME", "")).strip(),
+                        dimensione=p.stat().st_size, nuovo_nome=""))
 
 
 def assegna_nomi(trovati, madre):
@@ -1326,6 +1611,46 @@ class Pipeline:
 # =============================================================================
 # GRIGLIE E RIPROIEZIONE
 # =============================================================================
+def e_equatoriale(w):
+    """True se il WCS è in AR/Dec (la maggior parte dei FITS); False per le mappe in
+    coordinate galattiche o eclittiche (es. Spitzer GLIMPSE/SMOG, Herschel Hi-GAL)."""
+    try:
+        return not str(w.wcs.ctype[0]).upper().startswith(("GLON", "ELON", "SLON", "HLON"))
+    except Exception:
+        return True
+
+
+def pix_a_radec(w, x, y):
+    """Pixel (origine 0) -> AR, Dec ICRS in gradi, qualunque sia il sistema del WCS."""
+    if e_equatoriale(w):
+        return w.wcs_pix2world(x, y, 0)
+    from astropy.wcs.utils import pixel_to_skycoord
+    c = pixel_to_skycoord(np.asarray(x, dtype=float), np.asarray(y, dtype=float), w, origin=0, mode="wcs").icrs
+    return c.ra.deg, c.dec.deg
+
+
+def radec_a_pix(w, ra, dec, completo=False):
+    """AR, Dec ICRS (gradi) -> pixel (origine 0); completo=True usa anche la distorsione SIP."""
+    if e_equatoriale(w):
+        if completo:
+            out = w.all_world2pix(np.column_stack([np.atleast_1d(ra), np.atleast_1d(dec)]), 0)
+            return out[:, 0], out[:, 1]
+        return w.wcs_world2pix(ra, dec, 0)
+    from astropy.coordinates import SkyCoord
+    from astropy.wcs.utils import skycoord_to_pixel
+    import astropy.units as u
+    c = SkyCoord(np.asarray(ra, dtype=float) * u.deg, np.asarray(dec, dtype=float) * u.deg, frame="icrs")
+    return skycoord_to_pixel(c, w, origin=0, mode="all" if completo else "wcs")
+
+
+def impronta_radec(w, nx, ny):
+    """I 4 angoli del campo in AR/Dec ICRS (come calc_footprint, ma per ogni sistema)."""
+    if e_equatoriale(w):
+        return w.calc_footprint(axes=(nx, ny))
+    ra, de = pix_a_radec(w, np.array([0, 0, nx - 1, nx - 1]), np.array([0, ny - 1, ny - 1, 0]))
+    return np.column_stack([ra, de])
+
+
 def scala_pixel_deg(w):
     return float(np.mean(np.abs(proj_plane_pixel_scales(w))))
 
@@ -1381,7 +1706,7 @@ def griglia_mosaico(immagini, riduzione=1, margine=4, nord_in_alto=False):
     scale = []
     for img in immagini:
         ny, nx = img.shape
-        angoli.append(img.wcs.calc_footprint(axes=(nx, ny)))
+        angoli.append(impronta_radec(img.wcs, nx, ny))
         scale.append(scala_pixel_deg(img.wcs))
     tutti = np.vstack(angoli)
     ra, dec = np.radians(tutti[:, 0]), np.radians(tutti[:, 1])
@@ -1483,8 +1808,8 @@ def riproietta(arr_in, wcs_in, wcs_out, shape_out, dst, righe=1024, progresso=No
         ys = np.concatenate([np.full(32, y0), np.full(32, y1 - 1),
                              np.linspace(y0, y1 - 1, 16), np.linspace(y0, y1 - 1, 16)])
         try:
-            ra, dec = wcs_out.wcs_pix2world(xs, ys, 0)
-            xi, yi = wcs_in.wcs_world2pix(ra, dec, 0)
+            ra, dec = pix_a_radec(wcs_out, xs, ys)
+            xi, yi = radec_a_pix(wcs_in, ra, dec)
         except Exception:
             continue
         ok = np.isfinite(xi) & np.isfinite(yi)
@@ -1621,7 +1946,46 @@ def bilanciamento(rgb_anteprima):
 # =============================================================================
 # SALVATAGGIO
 # =============================================================================
-FORMATI_IMMAGINE = {"TIFF 16 bit": ".tif", "PNG 8 bit": ".png", "JPEG": ".jpg"}
+FORMATI_IMMAGINE = {"TIFF 16 bit": ".tif", "PNG 8 bit": ".png", "JPEG": ".jpg", "JPEG per forum": "_forum.jpg"}
+# JPEG per forum: lato più lungo e peso massimi (modificabili da Opzioni → JPEG per forum)
+FORUM = {"lato": 2048, "kb": 1000}
+
+
+def _jpeg_forum(img, percorso, lato=None, kb=None):
+    """Salva un'immagine PIL come JPEG entro il lato e il peso massimi: rimpicciolisce
+    (Lanczos) e cerca la qualità più alta che sta nel limite; se nemmeno con qualità 50
+    ci sta, rimpicciolisce ancora."""
+    import io
+    from PIL import Image
+    lato = int(lato or FORUM["lato"])
+    limite = int(kb or FORUM["kb"]) * 1024
+    img = img.convert("RGB") if img.mode not in ("L", "RGB") else img
+    if max(img.size) > lato:
+        f = lato / max(img.size)
+        img = img.resize((max(1, round(img.size[0] * f)), max(1, round(img.size[1] * f))), Image.LANCZOS)
+    while True:
+        migliore = None
+        basso, alto = 50, 95
+        while basso <= alto:                     # ricerca della qualità più alta che sta nel limite
+            q = (basso + alto) // 2
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=q, optimize=True, progressive=True)
+            if buf.tell() <= limite:
+                migliore, basso = buf, q + 1
+            else:
+                alto = q - 1
+        if migliore is not None or min(img.size) < 64:
+            if migliore is None:
+                migliore = buf
+            break
+        img = img.resize((max(1, round(img.size[0] * 0.8)), max(1, round(img.size[1] * 0.8))), Image.LANCZOS)
+    Path(percorso).write_bytes(migliore.getvalue())
+    return Path(percorso)
+
+
+def percorso_formato(base, formato):
+    """Nome del file per un formato: stack_bn + .tif / .png / .jpg / _forum.jpg"""
+    return Path(str(base) + FORMATI_IMMAGINE.get(formato, ".png"))
 
 
 def _font_firma(px):
@@ -1676,10 +2040,25 @@ def salva_immagine(arr, percorso, formato, firma=False):
     from PIL import Image
     a = np.flipud(np.nan_to_num(np.asarray(arr, dtype=DTYPE), nan=0.0))
     a = np.clip(a, 0, 1)
-    if firma:
+    grande = formato == "JPEG per forum" and max(a.shape[:2]) > FORUM["lato"]
+    if firma and not grande:
         a = np.ascontiguousarray(a)
         applica_firma(a)
     percorso = Path(percorso)
+    if formato == "JPEG per forum":
+        from PIL import Image as _I
+        a8 = (a * 255 + 0.5).astype(np.uint8)
+        img = _I.fromarray(a8, mode="L" if a.ndim == 2 else "RGB")
+        lato = FORUM["lato"]
+        if max(img.size) > lato:             # firma rifatta sull'immagine già rimpicciolita
+            f = lato / max(img.size)
+            img = img.resize((max(1, round(img.size[0] * f)), max(1, round(img.size[1] * f))), _I.LANCZOS)
+            if firma:
+                piccola = np.asarray(img, dtype=DTYPE) / 255
+                piccola = np.ascontiguousarray(piccola)
+                img = _I.fromarray((np.clip(applica_firma(piccola), 0, 1) * 255 + 0.5).astype(np.uint8),
+                                   mode="L" if piccola.ndim == 2 else "RGB")
+        return _jpeg_forum(img, percorso)
     if formato == "TIFF 16 bit":
         a16 = (a * 65535 + 0.5).astype(np.uint16)
         if a.ndim == 2:
@@ -1860,7 +2239,7 @@ def analisi_sorgenti(d, w):
                                          else tab["area"][i]) / math.pi))
             ax.add_patch(Circle((float(tab["xcentroid"][i]), float(tab["ycentroid"][i])), r,
                                 fill=False, edgecolor="#39ff14", linewidth=0.5, alpha=0.8))
-        cielo = w.pixel_to_world(np.array(tab["xcentroid"], dtype=float), np.array(tab["ycentroid"], dtype=float))
+        cielo = w.pixel_to_world(np.array(tab["xcentroid"], dtype=float), np.array(tab["ycentroid"], dtype=float)).icrs
         for k in ordine:
             def num(v):
                 v = v.value if hasattr(v, "value") else v
@@ -1953,10 +2332,11 @@ def _campo(w, shape):
     from astropy.coordinates import SkyCoord
     import astropy.units as u
     ny, nx = shape
-    ang = w.calc_footprint(axes=(nx, ny))
-    centro = w.pixel_to_world((nx - 1) / 2, (ny - 1) / 2)
+    ang = impronta_radec(w, nx, ny)
+    ra0, de0 = (float(np.ravel(v)[0]) for v in pix_a_radec(w, (nx - 1) / 2, (ny - 1) / 2))
+    centro = SkyCoord(ra0 * u.deg, de0 * u.deg)
     raggio = max(SkyCoord(ang[:, 0] * u.deg, ang[:, 1] * u.deg).separation(centro).deg) * 1.02
-    return centro.ra.deg, centro.dec.deg, raggio
+    return ra0, de0, raggio
 
 
 def _tap_righe(url, query, sessione, maxrec=3000):
@@ -2033,7 +2413,7 @@ def oggetti_ned(w, shape, timeout=60):
             ra, de = float(r[c_ra]), float(r[c_de])
         except (TypeError, ValueError, KeyError):
             continue
-        x, y = w.wcs_world2pix([[ra, de]], 0)[0]
+        x, y = (float(np.ravel(v)[0]) for v in radec_a_pix(w, ra, de))
         if not (0 <= x < nx and 0 <= y < ny):
             continue
         nome = re.sub(r"\s+", " ", str(r.get(c_nome, "") if c_nome else "").strip()) or f"NED {ra:.5f} {de:+.5f}"
@@ -2137,7 +2517,7 @@ def oggetti_simbad(w, shape, timeout=60):
             ra, de = float(r["ra"]), float(r["dec"])
         except (TypeError, ValueError):
             continue
-        x, y = w.wcs_world2pix([[ra, de]], 0)[0]
+        x, y = (float(np.ravel(v)[0]) for v in radec_a_pix(w, ra, de))
         if not (0 <= x < nx and 0 <= y < ny):
             continue
         principale = str(r["main_id"]).strip()
@@ -2228,15 +2608,15 @@ def oggetti_openngc(w, shape):
     ny, nx = shape
     ra = np.array([r["ra_deg"] for r in cat])
     de = np.array([r["dec_deg"] for r in cat])
-    ra0, de0 = w.wcs_pix2world([[(nx - 1) / 2, (ny - 1) / 2]], 0)[0]
-    ang = w.calc_footprint(axes=(nx, ny))
+    ra0, de0 = (float(np.ravel(v)[0]) for v in pix_a_radec(w, (nx - 1) / 2, (ny - 1) / 2))
+    ang = impronta_radec(w, nx, ny)
     raggio = max(separazione_deg(ra0, de0, a, b) for a, b in ang) * 1.05
     a1, d1, a2, d2 = map(np.radians, (ra, de, ra0, de0))
     sep = np.degrees(np.arccos(np.clip(np.sin(d1) * np.sin(d2) + np.cos(d1) * np.cos(d2) * np.cos(a1 - a2), -1, 1)))
     vicini = np.where(sep <= raggio)[0]
     oggetti = []
     if vicini.size:
-        x, y = w.wcs_world2pix(ra[vicini], de[vicini], 0)
+        x, y = radec_a_pix(w, ra[vicini], de[vicini])
         for k, xx, yy in zip(vicini, x, y):
             if not (np.isfinite(xx) and np.isfinite(yy) and 0 <= xx < nx and 0 <= yy < ny):
                 continue
@@ -2424,12 +2804,51 @@ def analisi_raggi_x(immagini, log=None):
     return fig, righe
 
 
+def analisi_cielo(d, w, log=None, nome=None):
+    """Mappa della costellazione che contiene l'immagine, nello stile delle carte IAU
+    (mappa_cielo.py). Il nome scritto accanto al campo è quello dell'oggetto NGC/IC/M
+    più vicino al centro (catalogo incluso), se c'è."""
+    import mappa_cielo as MC
+    from astropy.wcs.utils import pixel_to_skycoord
+    ny, nx = d.shape
+    # anche le mappe in coordinate galattiche (es. Herschel) vengono portate in AR/Dec
+    xs = np.array([(nx - 1) / 2, -0.5, nx - 0.5, nx - 0.5, -0.5])
+    ys = np.array([(ny - 1) / 2, -0.5, -0.5, ny - 0.5, ny - 0.5])
+    c = pixel_to_skycoord(xs, ys, w).icrs
+    ra, de = float(c.ra.deg[0]), float(c.dec.deg[0])
+    contorno = np.column_stack([c.ra.deg[1:], c.dec.deg[1:]])
+    if nome is None:
+        try:
+            ogg = oggetti_openngc(w, d.shape)
+            ogg.sort(key=lambda o: separazione_deg(o["ra"], o["dec"], ra, de))
+            nome = ogg[0]["nome"] if ogg else ""
+        except Exception:
+            nome = ""
+    dati = MC.carica_dati(log=log)
+    fig, info = MC.disegna_mappa(dati, ra, de, contorno, nome)
+    from astropy.coordinates import Angle
+    import astropy.units as u
+    lato = scala_pixel_deg(w) * 60 * max(nx, ny)
+    righe = [{"oggetto": nome or "centro dell'immagine", "ra_deg": f"{ra:.6f}", "dec_deg": f"{de:.6f}",
+              "ra_hms": Angle(ra, u.deg).to_string(unit=u.hour, sep=":", precision=2),
+              "dec_dms": Angle(de, u.deg).to_string(unit=u.deg, sep=":", precision=1, alwayssign=True),
+              "costellazione": info["costellazione"], "nome_latino": info["latino"],
+              "sigla_iau": info["abbreviazione"], "lato_campo_arcmin": f"{lato:.2f}",
+              "stelle_con_nome_vicine": "; ".join(
+                  f"{v['stella']} ({v['sigla']}, mag {v['magnitudine']}, {v['distanza_gradi']}°)"
+                  for v in info["vicine"])}]
+    if log:
+        log(f"  costellazione: {info['costellazione']} ({info['latino']})")
+    return fig, righe
+
+
 FUNZIONI_ANALISI = {"griglia": analisi_griglia, "snr": analisi_snr, "gradiente": analisi_gradiente,
                     "strutture": analisi_strutture, "isofote": analisi_isofote,
                     "sorgenti": analisi_sorgenti, "istogramma": analisi_istogramma,
-                    "profilo": analisi_profilo, "oggetti": analisi_oggetti}
+                    "profilo": analisi_profilo, "oggetti": analisi_oggetti, "cielo": analisi_cielo}
 CSV_ANALISI = {"sorgenti": "analisi_sorgenti.csv", "profilo": "analisi_profilo_radiale.csv",
-               "oggetti": "oggetti_nel_campo.csv", "raggi_x": "analisi_raggi_x.csv"}
+               "oggetti": "oggetti_nel_campo.csv", "raggi_x": "analisi_raggi_x.csv",
+               "cielo": "posizione_nel_cielo.csv"}
 
 
 def scrivi_csv(percorso, righe):
@@ -2451,14 +2870,22 @@ def salva_figura(fig, percorso, formato, firma=False):
     """Salva una figura delle analisi; con firma=True scrive «© Edoardo Battistel»
     in piccolo nell'angolo in basso a destra (solo nel file, non sullo schermo)."""
     est = FORMATI_IMMAGINE.get(formato, ".png")
-    p = Path(percorso).with_suffix(est)
+    p = Path(str(Path(percorso).with_suffix("")) + est)
     kw = {"dpi": 200}
     if est == ".jpg":
         kw["pil_kwargs"] = {"quality": 92}
     t = fig.text(0.995, 0.005, FIRMA, ha="right", va="bottom", fontsize=8,
                  color="0.45", alpha=0.8) if firma else None
     try:
-        fig.savefig(p, **kw)
+        if formato == "JPEG per forum":
+            import io
+            from PIL import Image
+            buf = io.BytesIO()
+            fig.savefig(buf, format="png", dpi=200)
+            buf.seek(0)
+            _jpeg_forum(Image.open(buf), p)
+        else:
+            fig.savefig(p, **kw)
     finally:
         if t is not None:
             t.remove()

@@ -1,4 +1,4 @@
-AUTOASTROPIPE (AAP) 2.3 - dall'immagine FITS grezza all'analisi scientifica
+AUTOASTROPIPE (AAP) 2.4 - dall'immagine FITS grezza all'analisi scientifica
 ==========================================================================
 © 2026 Edoardo Battistel          (fino alla versione 1.4 si chiamava "Pipeline FITS")
 
@@ -21,7 +21,7 @@ File di questa cartella
 
 Creare l'eseguibile (una volta per sistema)
 -------------------------------------------
-UBUNTU:   cd ~/Claude/Astropy/programma_autoastropipe/versione_2.3
+UBUNTU:   cd ~/Claude/Astropy/programma_autoastropipe/versione_2.4
           bash crea_eseguibile_ubuntu.sh
 WINDOWS:  installa Python da python.org ("Add python.exe to PATH"),
           poi doppio clic su crea_eseguibile_windows.bat
@@ -113,17 +113,38 @@ Rifinitura a colori (sezione 7)  — novità della 2.3
   Salva stack_rgb_rifinito.fits (con WCS) e l'immagine, a piena risoluzione.
   Le analisi scientifiche sono diventate la sezione 8.
 
-Oggetti con nome (analisi della sezione 8)  — migliorata nella 2.3
+Oggetti con nome (analisi della sezione 8)
 ------------------------------------------
-  Ordine delle fonti: 1) SIMBAD (server di Strasburgo, poi copia di Harvard,
-  con due forme della domanda); 2) se non risponde, NED (NASA/IPAC
-  Extragalactic Database) unito al catalogo NGC/IC/Messier incluso;
-  3) senza Internet, solo il catalogo incluso. Con NED sull'immagine le
-  galassie lontane sono etichettate con il redshift (z) e il CSV
-  oggetti_nel_campo.csv ha la colonna redshift_z. Nei campi profondi (XDF,
-  HUDF, CANDELS) non ci sono oggetti NGC/IC: è normale.
-  La diagnostica (--diagnostica) prova SIMBAD e NED e scrive i messaggi
-  esatti dei server in diagnostica.txt.
+  SIMBAD (server di Strasburgo, poi copia di Harvard) e NED (NASA/IPAC
+  Extragalactic Database) vengono interrogati insieme: un oggetto trovato da
+  entrambi compare una volta sola (quello di SIMBAD, con il redshift di NED se
+  gli manca); quelli solo in NED si aggiungono. Senza Internet resta il
+  catalogo NGC/IC/Messier incluso. Sull'immagine solo i nomi; tipo, coordinate,
+  riferimenti e redshift sono nel CSV oggetti_nel_campo.csv. Nei campi
+  profondi (XDF, HUDF, CANDELS) non ci sono oggetti NGC/IC: è normale.
+  La diagnostica (--diagnostica) prova SIMBAD, NED e i dati della mappa del cielo.
+
+Novità della 2.4
+----------------
+  - Missioni senza la parola FILTER nell'intestazione: Pan-STARRS (g r i z y,
+    pixel in scala asinh riportati al flusso lineare), SPHEREx (rivelatori
+    D1-D6, 0,75-5 µm), WISE / NEOWISE / unWISE (W1-W4), Spitzer IRAC (3,6-8 µm)
+    e MIPS (24, 70, 160 µm), Herschel PACS (70, 100, 160 µm) e SPIRE (250, 350,
+    500 µm). Lunghezza d'onda anche dalle parole chiave WAVELEN / WAVELNTH.
+    File compressi .fits.fz e .bz2 riconosciuti.
+  - Formati: «JPEG per forum» rimpicciolisce l'immagine e sceglie la qualità
+    più alta che sta nel peso massimo (Opzioni → JPEG per forum: lato massimo
+    e peso massimo, normalmente 2048 px e 1000 kB). File: stack_bn_forum.jpg...
+  - Stack B/N, RGB e rifinitura: caselle per salvare più formati insieme
+    (FITS, TIFF, PNG, JPEG, JPEG per forum); il FITS si può togliere se è già
+    stato salvato e servono solo le immagini.
+  - Analisi «Posizione nel cielo»: mappa della costellazione che contiene
+    l'immagine, nello stile delle carte IAU / Sky & Telescope (costellazione in
+    bianco, figure in verde, confini punteggiati, stelle fino alla magnitudine
+    6 con lettere greche e nomi, eclittica in azzurro, campo in rosso) e
+    posizione_nel_cielo.csv con costellazione e stelle con nome più vicine.
+    Dati d3-celestial (BSD): inclusi nella compilazione, altrimenti scaricati
+    una volta sola in ~/.cache/autoastropipe/dati_cielo.
 
 Icona
 -----
@@ -171,9 +192,9 @@ semplicemente aprendo la loro cartella.
 
 Autore e firma
 --------------
-  Il titolo della finestra riporta «AutoAstroPipe (AAP) 2.3 — © 2026 Edoardo Battistel».
+  Il titolo della finestra riporta «AutoAstroPipe (AAP) 2.4 — © 2026 Edoardo Battistel».
   I FITS salvati hanno nell'intestazione AUTHOR = Edoardo Battistel e
-  CREATOR = AutoAstroPipe 2.3. Con "Firma © sulle immagini salvate" (menu
+  CREATOR = AutoAstroPipe 2.4. Con "Firma © sulle immagini salvate" (menu
   Opzioni, attiva di base) le immagini hanno la scritta «© Edoardo Battistel».
 
 Preferenze: ~/.autoastropipe.json      Errori dell'eseguibile: ~/.autoastropipe.log

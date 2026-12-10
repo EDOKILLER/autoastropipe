@@ -821,6 +821,8 @@ class App(tk.Tk):
             except tk.TclError:
                 pass
         self.cfg = carica_config()
+        M.FORUM.update(lato=int(self.cfg.get("forum_lato", M.FORUM["lato"])), kb=int(self.cfg.get("forum_kb", M.FORUM["kb"])))
+        self._caselle_formati = {}
         self.zoom = min(max(float(self.cfg.get("zoom", ZOOM_PREDEFINITO)), ZOOM_MIN), ZOOM_MAX)
         self.coda = queue.Queue()
         self.occupato = False
@@ -1023,6 +1025,8 @@ class App(tk.Tk):
                           command=lambda: self._salva_cfg("firma", self.var_firma.get()))
         m.add_checkbutton(label="Dopo la prima scelta passa da solo al file successivo", variable=self.chk_auto.var,
                           command=lambda: (self.chk_auto._aggiorna(), self._salva_cfg("auto", self.chk_auto.get())))
+        m.add_separator()
+        m.add_command(label="JPEG per forum: lato e peso massimi…", command=self._opzioni_forum)
         mb.add_cascade(label="Opzioni", menu=m)
         m = tk.Menu(mb, tearoff=0)
         for i, sez in enumerate(self.sezioni):
@@ -1339,12 +1343,12 @@ class App(tk.Tk):
         self._nota(rt, "Il ritaglio automatico tiene il rettangolo più grande in cui TUTTI i filtri hanno dati. "
                        "Il ritaglio vale anche per l'RGB e per le analisi; le coordinate WCS dei FITS "
                        "salvati vengono aggiornate automaticamente.").pack(fill=tk.X)
-        ttk.Label(b, text="Formato dell'immagine:", style="Campo.TLabel").pack(anchor="w", pady=(6, 0))
-        self.var_fmt = tk.StringVar(value=self.cfg.get("formato", "TIFF 16 bit"))
-        ttk.Combobox(b, textvariable=self.var_fmt, values=list(M.FORMATI_IMMAGINE), state="readonly").pack(fill=tk.X)
-        ttk.Button(b, text="💾  Salva stack (FITS + immagine)", style="Grande.TButton",
+        self._scelta_formati(b, "formati_bn", ["FITS", self.cfg.get("formato", "TIFF 16 bit")])
+        ttk.Button(b, text="💾  Salva lo stack nei formati scelti", style="Grande.TButton",
                    command=self._salva_stack).pack(fill=tk.X, pady=(10, 0))
-        self._nota(b, "Salva stack_bn.fits (con coordinate WCS) e stack_bn nel formato scelto, nella cartella madre.").pack(fill=tk.X)
+        self._nota(b, "Salva stack_bn.fits (con coordinate WCS) e/o le immagini stack_bn nella cartella madre. "
+                      "Il FITS serve per le analisi (sezione 8): se l'hai già salvato puoi toglierlo e salvare "
+                      "solo le immagini.").pack(fill=tk.X)
         self.sez_stack = s
 
     # ---------------------------------------------------------------- sezione 6
@@ -1363,10 +1367,8 @@ class App(tk.Tk):
         self.fr_rgb = ttk.Frame(b)
         self.fr_rgb.pack(fill=tk.X)
         self._scale_rgb = []
-        ttk.Label(b, text="Formato dell'immagine:", style="Campo.TLabel").pack(anchor="w", pady=(6, 0))
-        self.var_fmt_rgb = tk.StringVar(value=self.cfg.get("formato_rgb", "TIFF 16 bit"))
-        ttk.Combobox(b, textvariable=self.var_fmt_rgb, values=list(M.FORMATI_IMMAGINE), state="readonly").pack(fill=tk.X)
-        ttk.Button(b, text="💾  Salva RGB (FITS + immagine)", style="Grande.TButton",
+        self._scelta_formati(b, "formati_rgb", ["FITS", self.cfg.get("formato_rgb", "TIFF 16 bit")])
+        ttk.Button(b, text="💾  Salva l'RGB nei formati scelti", style="Grande.TButton",
                    command=self._salva_rgb).pack(fill=tk.X, pady=(10, 0))
         self._nota(b, "Per fondo cielo neutro, colori fedeli e meno grana continua con la sezione 7 (Rifinitura).").pack(fill=tk.X)
         self.sez_rgb = s
@@ -1422,13 +1424,11 @@ class App(tk.Tk):
         self._nota(b, "Le barre agiscono subito sull'anteprima. Rumore a colori: leviga la grana colorata del fondo. "
                       "Contrasto locale: separa bracci, filamenti e polveri. Riduzione delle stelle: fa risaltare "
                       "nebulose e galassie.").pack(fill=tk.X)
-        ttk.Label(b, text="Formato dell'immagine:", style="Campo.TLabel").pack(anchor="w", pady=(6, 0))
-        self.var_fmt_rif = tk.StringVar(value=self.cfg.get("formato_rif", "TIFF 16 bit"))
-        ttk.Combobox(b, textvariable=self.var_fmt_rif, values=list(M.FORMATI_IMMAGINE), state="readonly").pack(fill=tk.X)
-        ttk.Button(b, text="💾  Salva l'immagine rifinita (FITS + immagine)", style="Grande.TButton",
+        self._scelta_formati(b, "formati_rif", ["FITS", self.cfg.get("formato_rif", "TIFF 16 bit")])
+        ttk.Button(b, text="💾  Salva l'immagine rifinita nei formati scelti", style="Grande.TButton",
                    command=self._salva_rifinitura).pack(fill=tk.X, pady=(10, 0))
-        self._nota(b, "Salva stack_rgb_rifinito.fits (con coordinate WCS) e l'immagine, a piena risoluzione, "
-                      "nella cartella madre.").pack(fill=tk.X)
+        self._nota(b, "Salva stack_rgb_rifinito.fits (con coordinate WCS) e/o le immagini, a piena risoluzione "
+                      "(il JPEG per forum rimpicciolito), nella cartella madre.").pack(fill=tk.X)
         self.sez_rif = s
         self._stato_barre_lupton()
 
@@ -1449,11 +1449,10 @@ class App(tk.Tk):
         self.num_nomi = NumeroGrande(f, self.cfg.get("max_nomi", 12), passo=1, minimo=1, massimo=60, intero=True)
         self.num_nomi.pack(side=tk.LEFT, padx=6)
         self._nota(b, "Vengono scelti i più famosi (più citati nella letteratura scientifica); "
-                      "il CSV contiene tutti gli oggetti trovati, con il redshift delle galassie. Serve Internet: SIMBAD, "
-                      "oppure NED (archivio NASA delle galassie); senza rete il catalogo NGC/IC incluso.").pack(fill=tk.X)
-        ttk.Label(b, text="Formato delle immagini:", style="Campo.TLabel").pack(anchor="w", pady=(6, 0))
-        self.var_fmt_an = tk.StringVar(value=self.cfg.get("formato_an", "PNG 8 bit"))
-        ttk.Combobox(b, textvariable=self.var_fmt_an, values=list(M.FORMATI_IMMAGINE), state="readonly").pack(fill=tk.X)
+                      "il CSV contiene tutti gli oggetti trovati, con il redshift delle galassie. Serve Internet: SIMBAD "
+                      "e NED (archivio NASA delle galassie) insieme; senza rete il catalogo NGC/IC incluso. "
+                      "«Posizione nel cielo» disegna la costellazione che contiene l'immagine.").pack(fill=tk.X)
+        self._scelta_formati(b, "formati_an", [self.cfg.get("formato_an", "PNG 8 bit")], con_fits=False)
         ttk.Button(b, text="▶  Esegui le analisi", style="Grande.TButton", command=self._analisi).pack(fill=tk.X, pady=(10, 0))
         self.sez_an = s
 
@@ -1483,6 +1482,79 @@ class App(tk.Tk):
     def _salva_cfg(self, k, v):
         self.cfg[k] = v
         salva_config(self.cfg)
+
+    # ---------------------------------------------------------------- formati di salvataggio
+    def _testo_formato(self, nome):
+        return {"FITS": "FITS (dati scientifici con coordinate)",
+                "TIFF 16 bit": "TIFF 16 bit (massima qualità)",
+                "PNG 8 bit": "PNG 8 bit",
+                "JPEG": "JPEG (piena risoluzione)",
+                "JPEG per forum": f"JPEG per forum (lato ≤ {M.FORUM['lato']} px, ≤ {M.FORUM['kb']} kB)"}.get(nome, nome)
+
+    def _scelta_formati(self, b, chiave, predefiniti, con_fits=True):
+        """Caselle per scegliere uno o più formati (FITS e immagini) da salvare insieme."""
+        ttk.Label(b, text="Formati da salvare (anche più di uno):", style="Campo.TLabel").pack(anchor="w", pady=(6, 0))
+        scelti = self.cfg.get(chiave)
+        if not isinstance(scelti, list):
+            scelti = list(predefiniti)
+        caselle = {}
+        for nome in (["FITS"] if con_fits else []) + list(M.FORMATI_IMMAGINE):
+            ch = CasellaGrande(b, self._testo_formato(nome), nome in scelti,
+                               lambda v, k=chiave: self._salva_cfg(k, self._formati_scelti(k, avvisa=False)))
+            ch.pack(fill=tk.X)
+            caselle[nome] = ch
+        self._caselle_formati[chiave] = caselle
+        return caselle
+
+    def _formati_scelti(self, chiave, avvisa=True):
+        scelti = [n for n, ch in self._caselle_formati.get(chiave, {}).items() if ch.get()]
+        if avvisa:
+            self._salva_cfg(chiave, scelti)
+            if not scelti:
+                avviso(self, "Formati", "Scegli almeno un formato da salvare.")
+        return scelti
+
+    def _percorsi_da_salvare(self, base, formati):
+        """[(formato, percorso)] per i formati scelti; base senza estensione (es. madre/stack_bn)."""
+        return [(f, base.with_name(base.name + ".fits") if f == "FITS" else M.percorso_formato(base, f))
+                for f in formati]
+
+    def _conferma_sovrascrittura(self, percorsi):
+        esistenti = [q.name for _, q in percorsi if q.exists()]
+        return not esistenti or domanda(self, "Sovrascrivere?", "Esistono già:\n" + "\n".join(esistenti)
+                                        + "\n\nSovrascriverli?")
+
+    def _opzioni_forum(self):
+        fin = tk.Toplevel(self)
+        fin.title("JPEG per forum")
+        fin.transient(self)
+        c = ttk.Frame(fin, padding=16)
+        c.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(c, text="Immagini «JPEG per forum»", style="Campo.TLabel").pack(anchor="w")
+        self._nota(c, "Molti forum accettano foto con un lato massimo e un peso massimo: il programma "
+                      "rimpicciolisce l'immagine e sceglie la qualità JPEG più alta che sta nel limite.").pack(fill=tk.X)
+        f = ttk.Frame(c)
+        f.pack(fill=tk.X, pady=(8, 0))
+        ttk.Label(f, text="Lato più lungo (pixel):", style="Campo.TLabel").grid(row=0, column=0, sticky="w")
+        n_lato = NumeroGrande(f, M.FORUM["lato"], passo=256, minimo=256, massimo=8192, intero=True)
+        n_lato.grid(row=0, column=1, padx=6, pady=3)
+        ttk.Label(f, text="Peso massimo (kB):", style="Campo.TLabel").grid(row=1, column=0, sticky="w")
+        n_kb = NumeroGrande(f, M.FORUM["kb"], passo=100, minimo=50, massimo=20000, intero=True)
+        n_kb.grid(row=1, column=1, padx=6, pady=3)
+
+        def ok():
+            M.FORUM.update(lato=int(n_lato.get()), kb=int(n_kb.get()))
+            self._salva_cfg("forum_lato", M.FORUM["lato"])
+            self._salva_cfg("forum_kb", M.FORUM["kb"])
+            for caselle in self._caselle_formati.values():
+                ch = caselle.get("JPEG per forum")
+                if ch is not None:
+                    ch.testo = self._testo_formato("JPEG per forum")
+                    ch._aggiorna()
+            self.scrivi(f"JPEG per forum: lato massimo {M.FORUM['lato']} px, peso massimo {M.FORUM['kb']} kB")
+            fin.destroy()
+        ttk.Button(c, text="✔  Applica", style="Grande.TButton", command=ok).pack(fill=tk.X, pady=(10, 0))
+        self._nota(c, "Esempi: 1600 px e 500 kB per i forum più severi; 2048 px e 1000 kB vanno bene quasi ovunque.").pack(fill=tk.X)
 
     def scrivi(self, testo):
         self.log.insert(tk.END, f"{datetime.now():%H:%M:%S}  {testo}\n")
@@ -2468,12 +2540,11 @@ class App(tk.Tk):
             avviso(self, "Stack", "Crea prima lo stack.")
             return
         dst, w = self.stack
-        fmt = self.var_fmt.get()
-        self._salva_cfg("formato", fmt)
-        p_fits = self.madre / "stack_bn.fits"
-        p_img = self.madre / f"stack_bn{M.FORMATI_IMMAGINE[fmt]}"
-        if (p_fits.exists() or p_img.exists()) and not domanda(self, "Sovrascrivere?",
-                                                                            f"{p_fits.name} esiste già. Sovrascriverlo?"):
+        formati = self._formati_scelti("formati_bn")
+        if not formati:
+            return
+        percorsi = self._percorsi_da_salvare(self.madre / "stack_bn", formati)
+        if not self._conferma_sovrascrittura(percorsi):
             return
         st = self.stato.globale("stack", {})
         storia = [f"Stack B/N di {', '.join(st.get('file', []))}", f"metodo {st.get('metodo')}"]
@@ -2491,20 +2562,32 @@ class App(tk.Tk):
             storia.append(f"Ritaglio: x {x0}-{x1}, y {y0}-{y1} dello stack {dst.shape[1]}x{dst.shape[0]}")
 
         def lavoro(log, prog):
-            M.salva_fits(dati, w_out, p_fits, storia)
-            M.salva_immagine(dati, p_img, fmt, firma=self.var_firma.get())
-            return p_fits, p_img
+            fatti = []
+            for k, (fmt, q) in enumerate(percorsi):
+                prog("Salvataggio", k, len(percorsi))
+                log(f"Scrittura di {q.name}")
+                if fmt == "FITS":
+                    M.salva_fits(dati, w_out, q, storia)
+                else:
+                    M.salva_immagine(dati, q, fmt, firma=self.var_firma.get())
+                fatti.append(q)
+            return fatti
 
         def fatto(r):
-            self.stato.evento(f"Stack B/N salvato: {r[0].name}, {r[1].name}")
-            self.stato.salva()
-            self.sez_stack.imposta_stato("salvato")
-            pc = M.scrivi_csv_scelte(self.stato)
-            self.scrivi(f"Salvati {r[0]} e {r[1].name}" + (f"; scelte in {pc.name}" if pc else ""))
-            avviso(self, "Salvato", f"Salvati nella cartella madre:\n{r[0].name}\n{r[1].name}"
-                                    + (f"\n{pc.name}  (tabella di tutte le scelte fatte)" if pc else ""))
+            self._salvati("Stack B/N", r, self.sez_stack, "salvato")
 
         self.esegui("Salvataggio dello stack", lavoro, fatto)
+
+    def _salvati(self, cosa, r, sezione, stato_sez, csv_scelte=True):
+        """Messaggio finale comune ai salvataggi (stack, RGB, rifinitura)."""
+        nomi = [q.name for q in r]
+        self.stato.evento(f"{cosa} salvato: {', '.join(nomi)}")
+        self.stato.salva()
+        sezione.imposta_stato(stato_sez)
+        pc = M.scrivi_csv_scelte(self.stato) if csv_scelte else None
+        self.scrivi(f"Salvati {', '.join(nomi)}" + (f"; scelte in {pc.name}" if pc else ""))
+        avviso(self, "Salvato", "Salvati nella cartella madre:\n" + "\n".join(nomi)
+               + (f"\n{pc.name}  (tabella di tutte le scelte fatte)" if pc else ""))
 
     # ================================================================ sezione 6: RGB
     def _apri_sez_rgb(self):
@@ -2613,8 +2696,9 @@ class App(tk.Tk):
         if not self.rgb_anteprime or self.griglia_stack is None:
             avviso(self, "RGB", "Premi prima 'Prepara le immagini'.")
             return
-        fmt = self.var_fmt_rgb.get()
-        self._salva_cfg("formato_rgb", fmt)
+        formati = self._formati_scelti("formati_rgb")
+        if not formati:
+            return
         nomi = list(self.rgb_anteprime)
         pesi = self._pesi_correnti()
         scala = getattr(self, "_scala_rgb", (1.0, 1.0, 1.0))
@@ -2624,9 +2708,8 @@ class App(tk.Tk):
         if r:
             w = M.ritaglia_wcs(w, ry0, rx0)
             shape = (ry1 - ry0, rx1 - rx0)
-        p_fits = self.madre / "stack_rgb.fits"
-        p_img = self.madre / f"stack_rgb{M.FORMATI_IMMAGINE[fmt]}"
-        if p_fits.exists() and not domanda(self, "Sovrascrivere?", f"{p_fits.name} esiste già. Sovrascriverlo?"):
+        percorsi = self._percorsi_da_salvare(self.madre / "stack_rgb", formati)
+        if not self._conferma_sovrascrittura(percorsi):
             return
         self.stato.imposta_globale("rgb", {"pesi": pesi, "scala_canali": [round(x, 4) for x in scala]},
                                    "Pesi RGB: " + "; ".join(f"{n} R{p[0]} G{p[1]} B{p[2]}" for n, p in pesi.items()))
@@ -2643,23 +2726,14 @@ class App(tk.Tk):
             storia = ["Stack RGB"] + [f"{n}: R {p[0]} G {p[1]} B {p[2]}" for n, p in pesi.items()]
             if r:
                 storia.append(f"Ritaglio: x {rx0}-{rx1}, y {ry0}-{ry1}")
-            log("Scrittura del FITS RGB (cubo a 3 piani)")
-            M.salva_fits([rgb[..., 0], rgb[..., 1], rgb[..., 2]], w, p_fits, storia)
-            log("Scrittura dell'immagine")
-            M.salva_immagine(rgb, p_img, fmt, firma=self.var_firma.get())
+            fatti = self._scrivi_formati_rgb(rgb, w, percorsi, storia, log, "FITS RGB (cubo a 3 piani)")
             self.pipe.mem.libera(rgb)
             del rgb
             M.restituisci_ram()
-            return p_fits, p_img
+            return fatti
 
         def fatto(r):
-            self.stato.evento(f"RGB salvato: {r[0].name}, {r[1].name}")
-            self.stato.salva()
-            self.sez_rgb.imposta_stato("salvato")
-            pc = M.scrivi_csv_scelte(self.stato)
-            self.scrivi(f"Salvati {r[0].name} e {r[1].name}" + (f"; scelte in {pc.name}" if pc else ""))
-            avviso(self, "Salvato", f"Salvati nella cartella madre:\n{r[0].name}\n{r[1].name}"
-                                    + (f"\n{pc.name}  (tabella di tutte le scelte fatte)" if pc else ""))
+            self._salvati("RGB", r, self.sez_rgb, "salvato")
 
         self.esegui("Salvataggio dell'immagine RGB", lavoro, fatto)
 
@@ -2802,6 +2876,18 @@ class App(tk.Tk):
         self.chk_rif_dettaglio.set(True)
         self._aggiorna_rif(ricrea=True)
 
+    def _scrivi_formati_rgb(self, rgb, w, percorsi, storia, log, descr_fits):
+        fatti = []
+        for fmt, q in percorsi:
+            if fmt == "FITS":
+                log(f"Scrittura del {descr_fits}: {q.name}")
+                M.salva_fits([rgb[..., 0], rgb[..., 1], rgb[..., 2]], w, q, storia)
+            else:
+                log(f"Scrittura di {q.name}")
+                M.salva_immagine(rgb, q, fmt, firma=self.var_firma.get())
+            fatti.append(q)
+        return fatti
+
     def _salva_rifinitura(self):
         if self.rif_ant is None or self.griglia_stack is None:
             avviso(self, "Rifinitura", "Premi prima 'Prepara la rifinitura'.")
@@ -2810,8 +2896,9 @@ class App(tk.Tk):
         if self.rif_ant["metodo"] != p["metodo"]:
             self._prepara_rifinitura()
             return
-        fmt = self.var_fmt_rif.get()
-        self._salva_cfg("formato_rif", fmt)
+        formati = self._formati_scelti("formati_rif")
+        if not formati:
+            return
         nomi = self.rif_ant["nomi"]
         pc = self._pesi_correnti()
         pesi = [pc.get(n, (1, 1, 1)) for n in nomi]
@@ -2823,9 +2910,8 @@ class App(tk.Tk):
         if r:
             w = M.ritaglia_wcs(w, ry0, rx0)
         ny, nx = ry1 - ry0, rx1 - rx0
-        p_fits = self.madre / "stack_rgb_rifinito.fits"
-        p_img = self.madre / f"stack_rgb_rifinito{M.FORMATI_IMMAGINE[fmt]}"
-        if p_fits.exists() and not domanda(self, "Sovrascrivere?", f"{p_fits.name} esiste già. Sovrascriverlo?"):
+        percorsi = self._percorsi_da_salvare(self.madre / "stack_rgb_rifinito", formati)
+        if not self._conferma_sovrascrittura(percorsi):
             return
         self.stato.imposta_globale("rifinitura", p, "Rifinitura: " + ", ".join(f"{k} {v}" for k, v in p.items()))
 
@@ -2838,21 +2924,14 @@ class App(tk.Tk):
             storia = ["Stack RGB rifinito (" + ("Lupton" if p["metodo"] == "lupton" else "classico") + ")"]
             storia += [f"{n}: R {q[0]} G {q[1]} B {q[2]}" for n, q in zip(nomi, pesi)]
             storia += [f"{k} = {v}" for k, v in p.items()]
-            log("Scrittura del FITS (cubo a 3 piani)")
-            M.salva_fits([rgb[..., 0], rgb[..., 1], rgb[..., 2]], w, p_fits, storia)
-            log("Scrittura dell'immagine")
-            M.salva_immagine(rgb, p_img, fmt, firma=self.var_firma.get())
+            fatti = self._scrivi_formati_rgb(rgb, w, percorsi, storia, log, "FITS (cubo a 3 piani)")
             self.pipe.mem.libera(rgb)
             del rgb
             M.restituisci_ram()
-            return p_fits, p_img
+            return fatti
 
         def fatto(res):
-            self.stato.evento(f"Immagine rifinita salvata: {res[0].name}, {res[1].name}")
-            self.stato.salva()
-            self.sez_rif.imposta_stato("salvata")
-            self.scrivi(f"Salvati {res[0].name} e {res[1].name}")
-            avviso(self, "Salvato", f"Salvati nella cartella madre:\n{res[0].name}\n{res[1].name}")
+            self._salvati("Immagine rifinita", res, self.sez_rif, "salvata", csv_scelte=False)
 
         self.esegui("Salvataggio dell'immagine rifinita", lavoro, fatto)
 
@@ -2873,8 +2952,9 @@ class App(tk.Tk):
             return
         scelte = [k for k, ch in self.chk_analisi.items() if ch.get()]
         self._salva_cfg("analisi", {k: ch.get() for k, ch in self.chk_analisi.items()})
-        fmt = self.var_fmt_an.get()
-        self._salva_cfg("formato_an", fmt)
+        formati = self._formati_scelti("formati_an")
+        if not formati:
+            return
         max_nomi = self.num_nomi.get()
         self._salva_cfg("max_nomi", max_nomi)
         immagini_x = [self.immagine(n) for n in self.inclusi() if self.immagine(n).conteggi]
@@ -2894,13 +2974,17 @@ class App(tk.Tk):
                         fig, righe = M.analisi_oggetti(d, w, max_nomi=max_nomi, log=log)
                     elif k == "raggi_x":
                         fig, righe = M.analisi_raggi_x(immagini_x, log=log)
+                    elif k == "cielo":
+                        fig, righe = M.analisi_cielo(d, w, log=log)
                     else:
                         fig, righe = M.FUNZIONI_ANALISI[k](d, w)
-                    pf = M.salva_figura(fig, self.madre / f"analisi_{k}", fmt, firma=self.var_firma.get())
+                    salvati = [M.salva_figura(fig, self.madre / f"analisi_{k}", fmt, firma=self.var_firma.get())
+                               for fmt in formati]
+                    pf = salvati[0]
                     pc = M.scrivi_csv(self.madre / M.CSV_ANALISI[k], righe) if k in M.CSV_ANALISI and righe else None
                     risultati.append({"chiave": k, "titolo": M.ANALISI[k], "rgba": M.figura_in_rgba(fig),
                                       "file": pf, "csv": pc, "righe": len(righe) if righe else 0})
-                    log(f"  salvato {pf.name}" + (f" e {pc.name} ({len(righe)} righe)" if pc else ""))
+                    log(f"  salvati {', '.join(q.name for q in salvati)}" + (f" e {pc.name} ({len(righe)} righe)" if pc else ""))
                 except Exception as e:
                     log(f"  ERRORE in '{M.ANALISI[k]}': {type(e).__name__}: {e}")
                     risultati.append({"chiave": k, "titolo": M.ANALISI[k] + " — NON riuscita", "rgba": None,
@@ -3307,6 +3391,154 @@ def _prova_scelta_cartella(v):
           f"{'zenity (GNOME, ingrandibile)' if shutil.which('zenity') else 'Tk (zenity non installato)'}", flush=True)
 
 
+def _prova_novita_24(cartella, v):
+    """Versione 2.4: missioni senza FILTER, Pan-STARRS in scala asinh, JPEG per forum,
+    mappa della posizione nel cielo (con dati sintetici: i veri si scaricano)."""
+    from astropy.io import fits
+    casi = [({"HIERARCH FPA.TELESCOPE": "PS1", "HIERARCH FPA.FILTER": "i.00000"}, "rings.v3.skycell.1.stk.i.unconv.fits", "PS1 i", 0.752),
+            ({"TELESCOP": "SPHEREx", "DETECTOR": 4}, "level2_x_1D4_spx_l2b.fits", "SPHEREx D4", 3.12),
+            ({"BAND": 3, "MAGZP": 18.0, "WAVELEN": 12.08}, "3456m123_ac51-w3-int-3.fits", "W3", 12.0),
+            ({"TELESCOP": "Spitzer", "INSTRUME": "IRAC", "CHNLNUM": 2}, "r1_maic.fits", "IRAC2", 4.5),
+            ({"TELESCOP": "Spitzer", "INSTRUME": "MIPS", "CHNLNUM": 1}, "m.fits", "MIPS24", 24.0),
+            ({"TELESCOP": "Herschel", "INSTRUME": "SPIRE"}, "hspirepsw_25.fits", "SPIRE250", 250.0),
+            ({"TELESCOP": "Herschel", "INSTRUME": "PACS", "WAVELNTH": 100.0}, "hpacs_map.fits", "PACS100", 100.0)]
+    for h, nome, atteso, um in casi:
+        hdr = fits.Header()
+        for k, x in h.items():
+            hdr[k] = x
+        filtro, _ = M.rileva_filtro(hdr, None, nome)
+        lam = M.lunghezza_onda_um(filtro, hdr, None)
+        v(filtro == atteso and lam is not None and abs(lam - um) < 0.01, f"filtro {nome}: {filtro}, {lam} µm")
+    v(all(M.e_fits(Path(n)) for n in ("a.fits.fz", "b.fz", "c.fits.bz2", "d.fts.gz")), "estensioni .fz, .bz2 riconosciute")
+    hdr = fits.Header()
+    filtro, _ = M.rileva_filtro(hdr, None, "corr_SMOG_11100+0145_mosaic_I3.fits")
+    v(filtro == "IRAC3", f"Spitzer dal solo nome del file (SMOG ..._mosaic_I3): {filtro}")
+    hdr = fits.Header()
+    hdr["CLASS___"] = "herschel.ia.dataset.ArrayDataset"
+    filtro, _ = M.rileva_filtro(fits.Header(), hdr, "mw2-blue.fits")
+    filtro2, _ = M.rileva_filtro(fits.Header(), hdr, "mw2-red.fits")
+    v(filtro == "PACS70" and filtro2 == "PACS160", f"Herschel Hi-GAL senza strumento (mw2-blue/red): {filtro}, {filtro2}")
+    # coordinate galattiche (Spitzer SMOG: GLON-CAR, centro dichiarato RA 346,84375 Dec 61,88683)
+    from astropy.wcs import WCS
+    wg = WCS(naxis=2)
+    wg.wcs.ctype = ["GLON-CAR", "GLAT-CAR"]
+    wg.wcs.crval = [111.0, 1.45000005]
+    wg.wcs.crpix = [4650.5, 5700.5]
+    wg.wcs.cd = [[-3.3333333e-4, 0], [0, 3.3333333e-4]]
+    wg.wcs.set()
+    ra, de = (float(np.ravel(x)[0]) for x in M.pix_a_radec(wg, 4649.5, 5699.5))
+    xx, yy = (float(np.ravel(x)[0]) for x in M.radec_a_pix(wg, ra, de))
+    ang = M.impronta_radec(wg, 9300, 11400)
+    v(abs(ra - 346.84375) < 0.01 and abs(de - 61.88683) < 0.01 and abs(xx - 4649.5) < 0.01 and abs(yy - 5699.5) < 0.01
+      and ang.shape == (4, 2) and not M.e_equatoriale(wg),
+      f"mappa in coordinate galattiche: centro AR {ra:.4f} Dec {de:.4f} (atteso 346.8438 61.8868)")
+    # SPHEREx DR1: cubo spettrale 102 canali in HEALPix -> 6 bande
+    cs = cartella / "madre_spherex"
+    (cs / "SPHEREX").mkdir(parents=True)
+    rng = np.random.default_rng(5)
+    cubo = rng.normal(1.0, 0.1, (102, 64, 64)).astype(np.float32)
+    for det in range(6):
+        cubo[det * 17:(det + 1) * 17] += det * 10.0
+    cubo[50] = np.nan                                   # canale vuoto (come BLANKCH)
+    hc = fits.Header()
+    for k, x in (("WCSAXES", 3), ("CRPIX1", -15359.5), ("CRPIX2", 7168.5), ("PC1_1", -0.00274658203125),
+                 ("PC1_2", -0.00274658203125), ("PC2_1", 0.00274658203125), ("PC2_2", -0.00274658203125),
+                 ("CDELT1", 1.0), ("CDELT2", 1.0), ("CUNIT1", "deg"), ("CUNIT2", "deg"), ("CTYPE1", "RA---HPX"),
+                 ("CTYPE2", "DEC--HPX"), ("CRVAL1", 0.0), ("CRVAL2", 0.0), ("PV2_1", 4.0), ("PV2_2", 3.0),
+                 ("LONPOLE", 0.0), ("LATPOLE", 90.0), ("RADESYS", "ICRS"), ("CTYPE3", "WAVE-TAB"),
+                 ("CNAME3", "WAVELENGTH"), ("CUNIT3", "um"), ("PS3_0", "WCS-WAVE"), ("PS3_1", "WAVELENGTHS"),
+                 ("WLMIN", 0.753), ("WLMAX", 4.988), ("BUNIT", "MJy/sr")):
+        hc[k] = x
+    hc0 = fits.Header()
+    hc0["TELESCOP"] = "SPHEREx"
+    lam = np.linspace(0.753, 4.988, 102)
+    tab = fits.BinTableHDU.from_columns([fits.Column(name="WAVELENGTHS", format="102E", dim="(102)",
+                                                     array=lam[None, :].astype(np.float32))], name="WCS-WAVE")
+    fits.HDUList([fits.PrimaryHDU(header=hc0), fits.ImageHDU(cubo, hc, name="IMAGE"),
+                  fits.ImageHDU(np.ones((102, 64, 64), np.int32), name="NHITS"), tab]).writeto(
+        cs / "SPHEREX" / "Npix3577_cube.fits")
+    trovati = M.trova_fits_da_rinominare(cs, log=lambda m: None)
+    nomi = sorted(t["nuovo_nome"] for t in trovati)
+    v(nomi == [f"spherex_d{k}.fits" for k in range(1, 7)], f"SPHEREx: cubo spettrale diviso in 6 bande: {nomi}")
+    b4 = next(t for t in trovati if t["nuovo_nome"] == "spherex_d4.fits")
+    im = M.ImmagineFITS(b4["percorso"])
+    med = float(np.nanmedian(im.blocco(0, 64, 0, 64)))
+    v(abs(med - 31.0) < 0.1 and im.lambda_um == 3.12 and im.wcs is not None,
+      f"SPHEREx D4: valore {med:.2f} (atteso 31), {im.lambda_um} µm, coordinate HEALPix")
+    im.chiudi()
+    v(len(M.trova_fits_da_rinominare(cs, log=lambda m: None)) == 6, "SPHEREx: bande già ricavate riusate")
+    # Pan-STARRS: luptitudini -> flusso
+    y, x = np.mgrid[0:120, 0:120]
+    flusso = (5.0 + 300.0 * np.exp(-((x - 60) ** 2 + (y - 60) ** 2) / 50.0)).astype(np.float32)
+    a = 2.5 / math.log(10)
+    hdr = fits.Header()
+    hdr["HIERARCH FPA.FILTER"] = "r.00000"
+    hdr["BSOFTEN"], hdr["BOFFSET"] = 3.0, 1.0
+    lup = (a * np.arcsinh((flusso - 1.0) / (2 * 3.0))).astype(np.float32)
+    p = cartella / "rings.v3.skycell.0001.stk.r.unconv.fits"
+    fits.PrimaryHDU(lup, hdr).writeto(p, overwrite=True)
+    im = M.ImmagineFITS(p)
+    b = im.blocco(0, 120, 0, 120)
+    v(im.filtro == "PS1 r" and np.allclose(b, flusso, rtol=1e-4), "Pan-STARRS: scala asinh riportata al flusso lineare")
+    im.chiudi()
+    # come i veri stack Pan-STARRS: interi a 16 bit con BZERO/BSCALE/BLANK (niente memmap)
+    bz, bs = 3.5, 2.0e-4
+    q = np.round((lup - bz) / bs).astype(np.int16)
+    q[:3, :3] = 32767
+    p2 = cartella / "rings.v3.skycell.0002.stk.g.unconv.fits"
+    hdr2 = hdr.copy()
+    hdr2["HIERARCH FPA.FILTER"] = "g.00000"
+    fits.PrimaryHDU(q, hdr2).writeto(p2, overwrite=True)
+    with fits.open(p2, mode="update", do_not_scale_image_data=True) as hd:
+        hd[0].header["BZERO"], hd[0].header["BSCALE"], hd[0].header["BLANK"] = bz, bs, 32767
+    im = M.ImmagineFITS(p2)
+    b = im.blocco(0, 120, 0, 120)
+    v(im.filtro == "PS1 g" and np.isnan(b[0, 0]) and np.allclose(b[10:, 10:], flusso[10:, 10:], rtol=2e-3),
+      "Pan-STARRS a 16 bit con BZERO/BSCALE/BLANK letto (senza memmap)")
+    im.chiudi()
+    # JPEG per forum entro il limite
+    rumore = np.clip(np.random.default_rng(3).normal(0.4, 0.2, (3000, 4000, 3)), 0, 1).astype(np.float32)
+    vecchio = dict(M.FORUM)
+    M.FORUM.update(lato=1600, kb=400)
+    q = M.salva_immagine(rumore, cartella / "rgb_forum.jpg", "JPEG per forum", firma=True)
+    from PIL import Image
+    dim = Image.open(q).size
+    v(max(dim) <= 1600 and q.stat().st_size <= 400 * 1024, f"JPEG per forum: {dim[0]}×{dim[1]} px, {q.stat().st_size // 1024} kB (limite 1600 px, 400 kB)")
+    fig = M._fig()
+    fig.add_subplot(1, 1, 1).imshow(rumore[:500, :500])
+    qf = M.salva_figura(fig, cartella / "analisi_prova", "JPEG per forum", firma=True)
+    v(qf.name == "analisi_prova_forum.jpg" and qf.stat().st_size <= 400 * 1024, f"analisi in JPEG per forum: {qf.name}")
+    M.FORUM.clear()
+    M.FORUM.update(vecchio)
+    # mappa del cielo con dati sintetici (Pegaso)
+    import mappa_cielo as MC
+    import json as _json
+
+    def lon(r):
+        return r - 360 if r > 180 else r
+    dc = cartella / "dati_cielo"
+    dc.mkdir()
+    poligono = lambda r0, r1, d0, d1, i: {"type": "Feature", "id": i, "geometry": {"type": "Polygon", "coordinates": [[
+        [lon(r0), d0], [lon(r1), d0], [lon(r1), d1], [lon(r0), d1], [lon(r0), d0]]]}}
+    _json.dump({"type": "FeatureCollection", "features": [poligono(330, 359.9, 2, 36, "Peg"), poligono(0, 30, 20, 50, "And")]},
+               open(dc / "constellations.bounds.json", "w"))
+    _json.dump({"type": "FeatureCollection", "features": [{"type": "Feature", "id": 1, "properties": {"mag": 2.5},
+                "geometry": {"type": "Point", "coordinates": [lon(346.19), 15.2]}}]}, open(dc / "stars.6.json", "w"))
+    _json.dump({"1": {"name": "Markab", "bayer": "alp", "desig": "alp Peg"}}, open(dc / "starnames.json", "w"))
+    _json.dump({"type": "FeatureCollection", "features": [{"type": "Feature", "id": "Peg", "geometry": {
+        "type": "MultiLineString", "coordinates": [[[lon(346.19), 15.2], [lon(345.94), 28.08]]]}}]},
+               open(dc / "constellations.lines.json", "w"))
+    _json.dump({"type": "FeatureCollection", "features": [{"type": "Feature", "id": "Peg", "properties": {
+        "name": "Pegasus", "it": "Pegaso"}, "geometry": {"type": "Point", "coordinates": [lon(340), 19]}}]},
+               open(dc / "constellations.json", "w"))
+    dati = MC.carica_dati(cartelle=[dc], scarica=False)
+    fig, info = MC.disegna_mappa(dati, 339.27, 34.42, np.array([[339.2, 34.4], [339.3, 34.4], [339.3, 34.45]]), "NGC 7331")
+    q = M.salva_figura(fig, cartella / "analisi_cielo", "PNG 8 bit")
+    v(info["abbreviazione"] == "Peg" and info["costellazione"] == "Pegaso" and q.stat().st_size > 20000
+      and info["vicine"][0]["stella"] == "Markab", f"mappa della posizione nel cielo: {info['costellazione']}, "
+      f"stella vicina {info['vicine'][0]['stella']} ({info['vicine'][0]['sigla']})")
+
+
 def autotest():
     import tempfile
     import shutil
@@ -3491,6 +3723,9 @@ def autotest():
         crf = madre / "prova_rifinitura"
         crf.mkdir()
         _prova_rifinitura(crf, v)
+        c24 = madre / "prova_24"
+        c24.mkdir()
+        _prova_novita_24(c24, v)
         cr = madre / "prova_roman"          # dopo la prova della finestra: niente domande sui file .asdf
         cr.mkdir()
         _prova_roman(cr, v)
@@ -3543,6 +3778,26 @@ def diagnostica():
                 print(f"       colonne di NED: {', '.join(M.NED_COLONNE)}")
         except Exception as e:
             print(f"[ERRORE] NED ({nome}): {type(e).__name__}: {e}")
+    try:
+        import mappa_cielo as MC
+        t0 = time.time()
+        dati = MC.carica_dati(log=lambda m: print("      " + m.strip()))
+        n = {k: len(x.get("features", x)) for k, x in dati.items()}
+        print(f"[ok] dati della mappa del cielo ({time.time() - t0:.0f} s): {n['stelle']} stelle, "
+              f"{n['linee']} figure, {n['confini']} confini, {n['nomi_stelle']} nomi di stelle "
+              f"(in {MC.cartella_cache()})")
+        w3 = WCS(naxis=2)                   # NGC 7331 in Pegaso
+        w3.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+        w3.wcs.crval = [339.2671, 34.4159]
+        w3.wcs.crpix = [500, 500]
+        w3.wcs.cdelt = [-0.0003, 0.0003]
+        fig, righe = M.analisi_cielo(np.ones((1000, 1000), np.float32), w3, nome="NGC 7331")
+        q = M.salva_figura(fig, Path.cwd() / "diagnostica_mappa_cielo", "PNG 8 bit")
+        print(f"[ok] mappa del cielo di NGC 7331: costellazione {righe[0]['costellazione']} "
+              f"({righe[0]['nome_latino']}); vicine: {righe[0]['stelle_con_nome_vicine'][:120]}; immagine {q.name}")
+    except Exception as e:
+        print(f"[ERRORE] mappa del cielo: {type(e).__name__}: {e}")
+        traceback.print_exc()
     try:
         ogg = M.oggetti_openngc(w, (1000, 1000))
         print(f"[ok] catalogo OpenNGC incluso: {len(ogg)} oggetti nel campo di NGC 346: "

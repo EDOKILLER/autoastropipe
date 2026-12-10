@@ -10,7 +10,7 @@
 set -e
 cd "$(dirname "$(readlink -f "$0")")"
 
-for f in autoastropipe.py motore_aap.py roman_asdf.py rifinitura.py openngc_compatto.csv autoastropipe.png; do
+for f in autoastropipe.py motore_aap.py roman_asdf.py rifinitura.py mappa_cielo.py openngc_compatto.csv autoastropipe.png; do
     [ -f "$f" ] || { echo "ERRORE: manca $f in questa cartella ($(pwd))."; exit 1; }
 done
 
@@ -24,6 +24,22 @@ echo "=== 2/4  Ambiente Python temporaneo per la compilazione ==="
 source .venv-build/bin/activate
 python -m pip install --upgrade pip
 python -m pip install numpy scipy matplotlib astropy photutils reproject scikit-image PyWavelets pyvo pillow tifffile psutil asdf asdf-astropy gwcs lz4 pyinstaller
+
+echo "=== Dati della mappa del cielo (stelle, costellazioni: d3-celestial, licenza BSD) ==="
+mkdir -p dati_cielo
+for f in stars.6.json constellations.lines.json constellations.bounds.json constellations.json starnames.json; do
+    if [ ! -s "dati_cielo/$f" ]; then
+        curl -fsSL -A "AutoAstroPipe-compilazione" -o "dati_cielo/$f" "https://cdn.jsdelivr.net/npm/d3-celestial@0.7.35/data/$f" \
+        || curl -fsSL -A "AutoAstroPipe-compilazione" -o "dati_cielo/$f" "https://raw.githubusercontent.com/ofrohn/d3-celestial/master/data/$f" \
+        || { rm -f "dati_cielo/$f"; echo "  (non scaricato $f: il programma lo scaricherà alla prima mappa)"; }
+    fi
+done
+DATI_CIELO=""
+if [ -s dati_cielo/stars.6.json ] && [ -s dati_cielo/constellations.bounds.json ] && [ -s dati_cielo/constellations.lines.json ] \
+   && [ -s dati_cielo/constellations.json ] && [ -s dati_cielo/starnames.json ]; then
+    DATI_CIELO="--add-data dati_cielo:dati_cielo"
+    echo "  dati inclusi nell'eseguibile"
+fi
 
 echo "=== 3/4  Creazione dell'eseguibile (qualche minuto) ==="
 pyinstaller --noconfirm --clean --onefile --windowed \
@@ -82,6 +98,8 @@ pyinstaller --noconfirm --clean --onefile --windowed \
     --add-data "openngc_compatto.csv:." \
     --add-data "autoastropipe.png:." \
     --hidden-import rifinitura \
+    --hidden-import mappa_cielo \
+    $DATI_CIELO \
     --hidden-import matplotlib.backends.backend_tkagg \
     --hidden-import PIL._tkinter_finder \
     autoastropipe.py

@@ -1,5 +1,5 @@
-DIAGNOSTICA AutoAstroPipe - 2026-11-09 12:29
-[ok] SIMBAD: 2125 oggetti nel campo di NGC 346 (63 s; simbad.cfa.harvard.edu, domanda semplice)
+DIAGNOSTICA AutoAstroPipe - 2026-11-13 20:46
+[ok] SIMBAD: 2125 oggetti nel campo di NGC 346 (3 s; simbad.cfa.harvard.edu, domanda semplice)
        NGC 346                   Cl*      rif=558
        PMMR 108A                 s*r      rif=4
        PMMR 108B                 *        rif=0
@@ -8,17 +8,19 @@ DIAGNOSTICA AutoAstroPipe - 2026-11-09 12:29
        SK 80                     s*b      rif=118
        RMC 18                    s*b      rif=78
        Cl* NGC 346 W 3           *        rif=71
-[ok] NED: 1786 oggetti nel campo di NGC 346, 0 con redshift (10 s)
+[ok] NED: 1786 oggetti nel campo di NGC 346, 0 con redshift (8 s)
        PGC 003085:[WLQ2016] X2222                  z=- rif=7
        WISEA J005943.41-720448.4    stella         z=- rif=15
        WISEA J010001.97-721003.9    stella         z=- rif=15
        WISEA J005916.02-720444.4    stella         z=- rif=15
        WISEA J005851.28-720510.2    stella         z=- rif=13
-[ok] NED: 2165 oggetti nel campo di XDF, 1554 con redshift (10 s)
+[ok] NED: 2165 oggetti nel campo di XDF, 1554 con redshift (9 s)
        EIS J033242.29-274746.3      galassia       z=0.99768268 rif=72
        ACS-GC 90044561              galassia       z=1.09824121 rif=66
        EIS J033239.90-274715.2      quasar         z=1.09528887 rif=66
        GMASS 0858                   galassia       z=1.84625546 rif=61
        CANDELS J033240.56-274643.5  galassia       z=6.635711 rif=60
        colonne di NED: prefname, ra, dec, uncmaja, uncmina, uncposa, gallon, gallat, pos_bibcode, prefphytype, z, zunc, z_bibcode, zflag, n_crosref, n_notes, n_gphot, n_posd, n_zdf, n_ddf, n_dist, n_class, n_images, n_spectra, objid, type_key
+[ok] dati della mappa del cielo (0 s): 5044 stelle, 89 figure, 89 confini, 4870 nomi di stelle (in /home/edo/.cache/autoastropipe/dati_cielo)
+[ok] mappa del cielo di NGC 7331: costellazione Pegaso (Pegasus); vicine: 38 (38, mag 5.64, 2.36°); Matar (η, mag 2.93, 4.38°); 10 (10, mag 4.89, 4.66°); Sadalmatar (ο, mag 4.8, 5.2°); 8 (8, mag; immagine diagnostica_mappa_cielo.png
 [ok] catalogo OpenNGC incluso: 1 oggetti nel campo di NGC 346: NGC 346
